@@ -4,6 +4,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from app.models.enums import CategorizedBy
 from app.schemas.common import Money
 
 Description = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
@@ -56,6 +57,9 @@ class TransactionRead(BaseModel):
     amount: Money
     notes: str | None
     import_id: int | None
+    categorized_by: CategorizedBy | None = Field(
+        description="manual: escolhida pelo usuário; rule: aplicada por uma regra"
+    )
     created_at: datetime
 
 
@@ -81,3 +85,20 @@ class TransactionFilters(BaseModel):
         if self.start_date and self.end_date and self.start_date > self.end_date:
             raise ValueError("start_date precisa ser anterior ou igual a end_date")
         return self
+
+
+class RecategorizeRequest(BaseModel):
+    scope: Literal["uncategorized", "automatic"] = Field(
+        "uncategorized",
+        description=(
+            "uncategorized: só as transações sem categoria; automatic: também as que já foram "
+            "categorizadas por regra. Categorizações manuais nunca são alteradas."
+        ),
+    )
+    start_date: dt.date | None = None
+    end_date: dt.date | None = None
+
+
+class RecategorizeResult(BaseModel):
+    examined: int
+    updated: int

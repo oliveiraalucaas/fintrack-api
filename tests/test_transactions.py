@@ -199,7 +199,9 @@ def sample(create_tx, category_ids: dict[str, int]) -> dict[str, dict[str, Any]]
             amount="-58.90",
             category_id=category_ids["Alimentação"],
         ),
-        "uber": create_tx(date="2026-11-01", description="Uber trip", amount="-23.10"),
+        "uber": create_tx(
+            date="2026-11-01", description="Uber trip", amount="-23.10", category_id=None
+        ),
         "mercado": create_tx(
             date="2026-11-15",
             description="Mercado 100%",

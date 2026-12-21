@@ -44,7 +44,7 @@ make test         # pytest + cobertura
 - [x] **Fase 1:** autenticação com JWT
 - [x] **Fase 2:** contas e transações (CRUD)
 - [x] **Fase 3:** importação de extratos CSV/OFX
-- [ ] **Fase 4:** categorização automática
+- [x] **Fase 4:** categorização automática
 - [ ] **Fase 5:** relatórios e metas de orçamento
 - [ ] **Fase 6:** deploy e documentação final
 

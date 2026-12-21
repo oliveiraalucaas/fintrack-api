@@ -1,0 +1,46 @@
+from fastapi import APIRouter, Response, status
+
+from app.api.deps import CurrentUser, DbSession
+from app.schemas.category_rule import (
+    CategoryRuleCreate,
+    CategoryRuleRead,
+    CategoryRuleUpdate,
+    RuleTestRequest,
+    RuleTestResult,
+)
+from app.services import category_rules
+
+router = APIRouter(prefix="/rules", tags=["rules"])
+
+
+@router.get("", response_model=list[CategoryRuleRead])
+def list_rules(db: DbSession, user: CurrentUser) -> list[CategoryRuleRead]:
+    """Regras de categorização do usuário (todo usuário novo já ganha regras padrão)."""
+    return [CategoryRuleRead.model_validate(r) for r in category_rules.list_rules(db, user.id)]
+
+
+@router.post("", response_model=CategoryRuleRead, status_code=status.HTTP_201_CREATED)
+def create_rule(data: CategoryRuleCreate, db: DbSession, user: CurrentUser) -> CategoryRuleRead:
+    """Cria uma regra. Para aplicá-la às transações antigas, chame
+    `POST /transactions/recategorize`."""
+    return CategoryRuleRead.model_validate(category_rules.create_rule(db, user.id, data))
+
+
+@router.post("/test", response_model=RuleTestResult)
+def test_rules(data: RuleTestRequest, db: DbSession, user: CurrentUser) -> RuleTestResult:
+    """Mostra qual regra (e categoria) seria aplicada a uma descrição, sem gravar nada."""
+    return category_rules.preview_match(db, user.id, data)
+
+
+@router.patch("/{rule_id}", response_model=CategoryRuleRead)
+def update_rule(
+    rule_id: int, data: CategoryRuleUpdate, db: DbSession, user: CurrentUser
+) -> CategoryRuleRead:
+    rule = category_rules.get_owned(db, user.id, rule_id)
+    return CategoryRuleRead.model_validate(category_rules.update_rule(db, user.id, rule, data))
+
+
+@router.delete("/{rule_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_rule(rule_id: int, db: DbSession, user: CurrentUser) -> Response:
+    category_rules.delete_rule(db, category_rules.get_owned(db, user.id, rule_id))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

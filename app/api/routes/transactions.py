@@ -5,6 +5,8 @@ from fastapi import APIRouter, Query, Response, status
 from app.api.deps import CurrentUser, DbSession
 from app.schemas.common import Page
 from app.schemas.transaction import (
+    RecategorizeRequest,
+    RecategorizeResult,
     TransactionCreate,
     TransactionFilters,
     TransactionRead,
@@ -34,6 +36,17 @@ def create_transaction(
     data: TransactionCreate, db: DbSession, user: CurrentUser
 ) -> TransactionRead:
     return TransactionRead.model_validate(transactions.create_transaction(db, user.id, data))
+
+
+@router.post("/recategorize", response_model=RecategorizeResult)
+def recategorize(
+    db: DbSession, user: CurrentUser, request: RecategorizeRequest | None = None
+) -> RecategorizeResult:
+    """Reaplica as regras de categorização (por exemplo, depois de criar ou editar regras).
+
+    Transações categorizadas à mão nunca são alteradas.
+    """
+    return transactions.recategorize(db, user.id, request or RecategorizeRequest())
 
 
 @router.get("/{transaction_id}", response_model=TransactionRead)

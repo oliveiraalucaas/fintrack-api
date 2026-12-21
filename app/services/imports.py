@@ -10,6 +10,7 @@ from app.models.statement_import import StatementImport
 from app.models.transaction import Transaction
 from app.schemas.statement_import import RowErrorRead, StatementImportRead, StatementImportResult
 from app.services import accounts
+from app.services.categorization import Categorizer, apply_rules
 from app.services.errors import InvalidReferenceError, NotFoundError
 from app.services.importers import ImportFormat, ParsedRow, ParseError, parse
 
@@ -87,23 +88,24 @@ def import_statement(
     db.add(record)
     db.flush()
 
+    categorizer = Categorizer.for_user(db, user_id)
     new_transactions = []
     for row, fp in rows:
         if fp in existing:
             record.duplicate_count += 1
             continue
         existing.add(fp)  # o mesmo FITID repetido dentro do arquivo também é duplicata
-        new_transactions.append(
-            Transaction(
-                user_id=user_id,
-                account_id=account_id,
-                date=row.date,
-                description=row.description,
-                amount=Decimal(row.amount),
-                import_id=record.id,
-                fingerprint=fp,
-            )
+        transaction = Transaction(
+            user_id=user_id,
+            account_id=account_id,
+            date=row.date,
+            description=row.description,
+            amount=Decimal(row.amount),
+            import_id=record.id,
+            fingerprint=fp,
         )
+        apply_rules(transaction, categorizer)
+        new_transactions.append(transaction)
     record.imported_count = len(new_transactions)
     db.add_all(new_transactions)
     db.commit()

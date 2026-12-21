@@ -3,8 +3,16 @@ from sqlalchemy.orm import Session
 
 from app.models.account import Account
 from app.models.category import Category
+from app.models.enums import CategorizedBy
 from app.models.transaction import Transaction
-from app.schemas.transaction import TransactionCreate, TransactionFilters, TransactionUpdate
+from app.schemas.transaction import (
+    RecategorizeRequest,
+    RecategorizeResult,
+    TransactionCreate,
+    TransactionFilters,
+    TransactionUpdate,
+)
+from app.services.categorization import Categorizer, apply_rules
 from app.services.errors import InvalidReferenceError, NotFoundError
 
 
@@ -78,6 +86,11 @@ def create_transaction(db: Session, user_id: int, data: TransactionCreate) -> Tr
     _ensure_account(db, user_id, data.account_id)
     _ensure_category(db, user_id, data.category_id)
     transaction = Transaction(user_id=user_id, **data.model_dump())
+    if "category_id" in data.model_fields_set:
+        # categoria escolhida (ou removida de propósito) pelo usuário: as regras não mexem
+        transaction.categorized_by = CategorizedBy.MANUAL
+    else:
+        apply_rules(transaction, Categorizer.for_user(db, user_id))
     db.add(transaction)
     db.commit()
     db.refresh(transaction)
@@ -94,6 +107,10 @@ def update_transaction(
         _ensure_category(db, user_id, changes["category_id"])
     for field, value in changes.items():
         setattr(transaction, field, value)
+    if "category_id" in changes:
+        transaction.categorized_by = CategorizedBy.MANUAL
+    elif {"description", "amount"} & changes.keys():
+        apply_rules(transaction, Categorizer.for_user(db, user_id))
     db.commit()
     db.refresh(transaction)
     return transaction
@@ -102,3 +119,25 @@ def update_transaction(
 def delete_transaction(db: Session, transaction: Transaction) -> None:
     db.delete(transaction)
     db.commit()
+
+
+def recategorize(db: Session, user_id: int, request: RecategorizeRequest) -> RecategorizeResult:
+    """Reaplica as regras atuais. Nunca altera categorizações manuais."""
+    query = select(Transaction).where(
+        Transaction.user_id == user_id,
+        Transaction.categorized_by.is_distinct_from(CategorizedBy.MANUAL),
+    )
+    if request.scope == "uncategorized":
+        query = query.where(Transaction.category_id.is_(None))
+    if request.start_date:
+        query = query.where(Transaction.date >= request.start_date)
+    if request.end_date:
+        query = query.where(Transaction.date <= request.end_date)
+
+    categorizer = Categorizer.for_user(db, user_id)
+    examined = updated = 0
+    for transaction in db.scalars(query):
+        examined += 1
+        updated += apply_rules(transaction, categorizer)
+    db.commit()
+    return RecategorizeResult(examined=examined, updated=updated)
