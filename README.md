@@ -12,6 +12,8 @@ API REST de finanças pessoais em **Python + FastAPI**. Você importa o extrato 
 
 **🔗 API no ar:** https://fintrack-api-psi.vercel.app/docs
 
+**🖥️ Interface web:** https://lom-fintrack-api.streamlit.app (botão "Entrar com a conta demo")
+
 > **Teste agora:** no Swagger, clique em **Authorize** e entre com `demo@fintrack.dev` / `demo1234`. O usuário demo tem 6 meses de dados fictícios e é recriado a cada deploy.
 
 ![Swagger da FinTrack API](docs/screenshots/swagger-overview.png)
@@ -40,7 +42,7 @@ API REST de finanças pessoais em **Python + FastAPI**. Você importa o extrato 
 
 ## Interface web (Streamlit)
 
-A pasta [`frontend/`](frontend/) tem uma interface em **Streamlit** que consome a API: painel com indicadores, gráficos e metas, lista de transações com filtros, importação de extratos, sugestões de regras e exportação em Excel e PDF. Ela tem um botão para entrar com a conta demo.
+A pasta [`frontend/`](frontend/) tem uma interface em **Streamlit** que consome a API: painel com indicadores, gráficos e metas, lista de transações com filtros, importação de extratos, sugestões de regras e exportação em Excel e PDF. Ela tem um botão para entrar com a conta demo e está no ar em **https://lom-fintrack-api.streamlit.app** (Streamlit Community Cloud).
 
 ![Demonstração da interface: login demo, painel, transações, regras e exportação](docs/screenshots/demo.gif)
 
