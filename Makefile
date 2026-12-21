@@ -1,4 +1,4 @@
-.PHONY: install up down db lint format typecheck test migrate revision run
+.PHONY: install up down db lint format typecheck test migrate revision run seed
 
 install:  ## cria o ambiente virtual e instala as dependências
 	python3 -m venv .venv && .venv/bin/pip install -e ".[dev]" && .venv/bin/pre-commit install
@@ -32,3 +32,6 @@ revision:  ## uso: make revision m="descrição"
 
 run:
 	.venv/bin/uvicorn app.main:app --reload
+
+seed:  ## cria o usuário demo (demo@fintrack.dev / demo1234) com 6 meses de dados fictícios
+	.venv/bin/python -m app.scripts.seed

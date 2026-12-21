@@ -4,9 +4,11 @@ from fastapi.responses import JSONResponse
 from app.api.routes import (
     accounts,
     auth,
+    budgets,
     categories,
     health,
     imports,
+    reports,
     rules,
     transactions,
     users,
@@ -34,7 +36,18 @@ def create_app() -> FastAPI:
         ),
     )
     app.add_exception_handler(DomainError, domain_error_handler)
-    for module in (health, auth, users, accounts, categories, rules, transactions, imports):
+    for module in (
+        health,
+        auth,
+        users,
+        accounts,
+        categories,
+        rules,
+        transactions,
+        imports,
+        reports,
+        budgets,
+    ):
         app.include_router(module.router)
     return app
 
