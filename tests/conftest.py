@@ -1,5 +1,5 @@
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import pytest
 from fastapi.testclient import TestClient
@@ -8,9 +8,13 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 import app.models  # registra os models no metadata
+from app.core.security import create_access_token
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import app
+from app.models.user import User
+from app.schemas.user import UserCreate
+from app.services import users
 
 TEST_DATABASE_URL = os.getenv(
     "TEST_DATABASE_URL",
@@ -48,3 +52,26 @@ def client(db: Session) -> Iterator[TestClient]:
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
+
+
+DEFAULT_PASSWORD = "senha-forte-123"
+
+
+@pytest.fixture
+def make_user(db: Session) -> Callable[..., User]:
+    def _make_user(
+        email: str = "ana@example.com",
+        password: str = DEFAULT_PASSWORD,
+        full_name: str = "Ana Souza",
+    ) -> User:
+        return users.create_user(
+            db, UserCreate(email=email, password=password, full_name=full_name)
+        )
+
+    return _make_user
+
+
+@pytest.fixture
+def auth_headers(make_user: Callable[..., User]) -> dict[str, str]:
+    user = make_user()
+    return {"Authorization": f"Bearer {create_access_token(str(user.id))}"}
