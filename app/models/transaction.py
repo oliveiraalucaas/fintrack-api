@@ -1,10 +1,11 @@
 import datetime as dt
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, Date, ForeignKey, Index, Numeric, String, Text, text
+from sqlalchemy import CheckConstraint, Date, Enum, ForeignKey, Index, Numeric, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, TimestampMixin
+from app.models.enums import CategorizedBy
 
 
 class Transaction(TimestampMixin, Base):
@@ -40,3 +41,13 @@ class Transaction(TimestampMixin, Base):
         ForeignKey("statement_imports.id", ondelete="SET NULL"), index=True
     )
     fingerprint: Mapped[str | None] = mapped_column(String(64))
+    categorized_by: Mapped[CategorizedBy | None] = mapped_column(
+        Enum(
+            CategorizedBy,
+            name="categorized_by",
+            native_enum=False,
+            create_constraint=True,
+            length=10,
+            values_callable=lambda e: [m.value for m in e],
+        )
+    )
