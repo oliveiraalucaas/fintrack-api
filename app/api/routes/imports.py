@@ -4,8 +4,10 @@ from fastapi import APIRouter, File, Form, UploadFile, status
 from pydantic import BaseModel
 
 from app.api.deps import CurrentUser, DbSession
+from app.core.config import get_settings
 from app.schemas.statement_import import StatementImportRead, StatementImportResult
 from app.services import imports
+from app.services import rate_limit as rate_limits
 from app.services.importers import ImportFormat
 
 router = APIRouter(prefix="/imports", tags=["imports"])
@@ -31,6 +33,8 @@ def import_statement(
     genérico (colunas de data, descrição e valor). Linhas já importadas antes são ignoradas,
     então dá para reenviar o mesmo arquivo sem duplicar nada.
     """
+    if get_settings().rate_limit_enabled:
+        rate_limits.hit(db, rate_limits.IMPORT_PER_USER, str(user.id))
     content = file.file.read(imports.MAX_FILE_BYTES + 1)
     return imports.import_statement(
         db, user.id, account_id, file.filename or "extrato", content, format

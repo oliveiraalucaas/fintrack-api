@@ -53,7 +53,7 @@ select = ["E", "W", "F", "I", "B", "UP", "SIM", "N", "S", "RUF"]
 ignore = ["B008"]  # Depends() em argumentos padrão é o padrão do FastAPI
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "S105", "S106"]
+"tests/**" = ["S101", "S105", "S106", "S107"]
 
 [tool.mypy]
 python_version = "3.12"
