@@ -5,7 +5,7 @@
 ![Python](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white)
-![Cobertura](https://img.shields.io/badge/cobertura-99%25-brightgreen)
+[![Cobertura](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/oliveiraalucaas/fintrack-api/badges/coverage.json)](https://github.com/oliveiraalucaas/fintrack-api/actions/workflows/ci.yml)
 [![Licença: MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-blue)](LICENSE)
 
 API REST de finanças pessoais em **Python + FastAPI**. Você importa o extrato do banco (CSV ou OFX), a API categoriza os gastos sozinha e devolve relatórios e o acompanhamento de metas de orçamento.
@@ -41,6 +41,8 @@ API REST de finanças pessoais em **Python + FastAPI**. Você importa o extrato 
 ## Interface web (Streamlit)
 
 A pasta [`frontend/`](frontend/) tem uma interface em **Streamlit** que consome a API: painel com indicadores, gráficos e metas, lista de transações com filtros, importação de extratos, sugestões de regras e exportação em Excel e PDF. Ela tem um botão para entrar com a conta demo.
+
+![Demonstração da interface: login demo, painel, transações, regras e exportação](docs/screenshots/demo.gif)
 
 ![Painel da interface Streamlit](docs/screenshots/streamlit-painel.png)
 
@@ -125,7 +127,7 @@ tests/                # pytest num Postgres real
 - Os relatórios são conferidos contra valores calculados à mão
 - **Testes de mutação manuais** em cada fase: cada regra importante foi removida de propósito para confirmar que algum teste falha
 - **mypy strict**, **ruff** (lint e formatação) e pre-commit
-- CI no GitHub Actions: lint, tipos, migrações (`upgrade`, `downgrade` e `alembic check`), testes com cobertura mínima de 80% e build da imagem Docker
+- CI no GitHub Actions: lint, tipos, migrações (`upgrade`, `downgrade` e `alembic check`), testes com cobertura mínima de 80% (o badge é atualizado a cada push na `main`) e build da imagem Docker
 - **CodeQL** (consultas `security-extended`) em cada PR e semanalmente; **Dependabot** para pip, GitHub Actions e Docker, com alertas e correções automáticas de segurança
 - `main` protegida: só entra código por PR com o CI e o CodeQL verdes
 
@@ -190,6 +192,9 @@ Os previews estão desativados (`ignoreCommand` em `vercel.json`): a validação
 - [x] Rate limiting no login, no cadastro e na importação
 - [x] Interface em Streamlit consumindo a API
 - [x] Exportar relatórios em PDF ou Excel
+- [x] Sugestão de regras a partir das correções manuais
+- [x] Dependabot e CodeQL
+- [x] GIF de demonstração e badge de cobertura gerado pelo CI
 
 ## Licença
 
