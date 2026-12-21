@@ -66,6 +66,47 @@ jobs:
       - name: Testes
         run: pytest --cov --cov-report=term-missing --cov-report=xml --cov-fail-under=80
 
+      - name: Total de cobertura
+        run: coverage report --format=total > coverage-total.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-total
+          path: coverage-total.txt
+          retention-days: 1
+
+  coverage-badge:
+    name: Badge de cobertura
+    needs: quality
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: coverage-total
+
+      - name: Publicar coverage.json na branch badges
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          total=$(tr -dc '0-9' < coverage-total.txt)
+          if   [ "$total" -ge 90 ]; then color=brightgreen
+          elif [ "$total" -ge 80 ]; then color=green
+          elif [ "$total" -ge 70 ]; then color=yellow
+          else color=red; fi
+          mkdir badges && cd badges
+          printf '{"schemaVersion":1,"label":"cobertura","message":"%s%%","color":"%s"}\n' "$total" "$color" > coverage.json
+          cat coverage.json
+          git init -q -b badges
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add coverage.json
+          git commit -q -m "chore: atualizar badge de cobertura (${total}%)"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" badges
+
   docker:
     name: Build da imagem
     runs-on: ubuntu-latest
