@@ -45,7 +45,7 @@ make test         # pytest + cobertura
 - [x] **Fase 2:** contas e transações (CRUD)
 - [x] **Fase 3:** importação de extratos CSV/OFX
 - [x] **Fase 4:** categorização automática
-- [ ] **Fase 5:** relatórios e metas de orçamento
+- [x] **Fase 5:** relatórios e metas de orçamento
 - [ ] **Fase 6:** deploy e documentação final
 
 ## Licença
