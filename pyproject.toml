@@ -30,6 +30,12 @@ dev = [
     "pre-commit>=4.0",
 ]
 
+[tool.vercel]
+entrypoint = "app.main:app"
+
+[tool.vercel.scripts]
+build = "python -m app.scripts.vercel_build"
+
 [build-system]
 requires = ["setuptools>=75"]
 build-backend = "setuptools.build_meta"

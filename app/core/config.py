@@ -1,9 +1,18 @@
 from functools import lru_cache
 
-from pydantic import model_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEV_SECRET_KEY = "dev-secret-key-change-me-in-production-0123456789"  # noqa: S105
+
+
+def _psycopg_url(url: str) -> str:
+    """Provedores (Neon, Heroku...) entregam postgres:// ou postgresql://; o SQLAlchemy
+    precisa do driver explícito para usar o psycopg 3."""
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg://" + url[len(prefix) :]
+    return url
 
 
 class Settings(BaseSettings):
@@ -14,10 +23,25 @@ class Settings(BaseSettings):
     app_name: str = "FinTrack API"
     environment: str = "development"
     database_url: str = "postgresql+psycopg://fintrack:fintrack@localhost:5434/fintrack"
+    # Conexão direta (sem pooler) para as migrações; o Neon expõe as duas.
+    database_url_unpooled: str | None = None
 
     secret_key: str = DEV_SECRET_KEY
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 60
+
+    # Em ambiente serverless (Vercel define VERCEL=1) cada instância vive pouco:
+    # quem faz o pool é o PgBouncer do Neon, então o app não mantém conexões abertas.
+    vercel: bool = False
+
+    @field_validator("database_url", "database_url_unpooled")
+    @classmethod
+    def _normalize_url(cls, value: str | None) -> str | None:
+        return _psycopg_url(value) if value else value
+
+    @property
+    def migration_database_url(self) -> str:
+        return self.database_url_unpooled or self.database_url
 
     @model_validator(mode="after")
     def _require_real_secret_in_production(self) -> "Settings":

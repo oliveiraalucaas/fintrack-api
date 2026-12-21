@@ -1,5 +1,5 @@
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 
 from app.api.routes import (
     accounts,
@@ -36,6 +36,11 @@ def create_app() -> FastAPI:
         ),
     )
     app.add_exception_handler(DomainError, domain_error_handler)
+
+    @app.get("/", include_in_schema=False)
+    def root() -> RedirectResponse:
+        return RedirectResponse(url="/docs")
+
     for module in (
         health,
         auth,
