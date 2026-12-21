@@ -1,6 +1,7 @@
 # FinTrack API
 
 [![CI](https://github.com/oliveiraalucaas/fintrack-api/actions/workflows/ci.yml/badge.svg)](https://github.com/oliveiraalucaas/fintrack-api/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/oliveiraalucaas/fintrack-api/actions/workflows/codeql.yml/badge.svg)](https://github.com/oliveiraalucaas/fintrack-api/actions/workflows/codeql.yml)
 ![Python](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white)
@@ -107,7 +108,8 @@ tests/                # pytest num Postgres real
 - **Testes de mutação manuais** em cada fase: cada regra importante foi removida de propósito para confirmar que algum teste falha
 - **mypy strict**, **ruff** (lint e formatação) e pre-commit
 - CI no GitHub Actions: lint, tipos, migrações (`upgrade`, `downgrade` e `alembic check`), testes com cobertura mínima de 80% e build da imagem Docker
-- `main` protegida: só entra código por PR com o CI verde
+- **CodeQL** (consultas `security-extended`) em cada PR e semanalmente; **Dependabot** para pip, GitHub Actions e Docker, com alertas e correções automáticas de segurança
+- `main` protegida: só entra código por PR com o CI e o CodeQL verdes
 
 ## Como rodar localmente
 
