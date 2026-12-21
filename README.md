@@ -34,6 +34,7 @@ API REST de finanças pessoais em **Python + FastAPI**. Você importa o extrato 
   - **Sugestão de regras**: estabelecimentos que você categorizou à mão 2+ vezes viram regras sugeridas (`GET /rules/suggestions`)
 - **Relatórios com pandas**: resumo do período com taxa de poupança, gastos por categoria, evolução mês a mês e maiores despesas
 - **Metas de orçamento**: limite mensal por categoria, com status `ok`, `warning` (a partir de 80%) ou `exceeded`
+- **Exportação**: relatório do período em **Excel** (resumo, categorias, mensal e todas as transações) ou **PDF** (tabelas e gráfico mensal) em `GET /reports/export`
 
 ![Relatório de gastos por categoria no Swagger](docs/screenshots/swagger-report-by-category.png)
 
@@ -172,7 +173,7 @@ Os previews estão desativados (`ignoreCommand` em `vercel.json`): a validação
 - [x] **Fase 6:** deploy e documentação final
 - [x] Rate limiting no login, no cadastro e na importação
 - [ ] Frontend em Streamlit consumindo a API
-- [ ] Exportar relatórios em PDF ou Excel
+- [x] Exportar relatórios em PDF ou Excel
 
 ## Licença
 

@@ -1,18 +1,21 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Response
 
 from app.api.deps import CurrentUser, DbSession, Today
 from app.schemas.report import (
     ByCategoryFilters,
     ByCategoryReport,
+    ExportFilters,
     MonthlyReport,
     ReportFilters,
     SummaryReport,
     TopExpensesFilters,
     TopExpensesReport,
 )
-from app.services import reports
+from app.services import exports, reports
+
+XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 
@@ -51,3 +54,38 @@ def top_expenses(
 ) -> TopExpensesReport:
     """Maiores despesas do período. Padrão: mês atual."""
     return reports.top_expenses(db, user.id, filters, today)
+
+
+@router.get(
+    "/export",
+    response_class=Response,
+    responses={
+        200: {
+            "content": {XLSX_MEDIA_TYPE: {}, "application/pdf": {}},
+            "description": "Arquivo para download",
+        }
+    },
+)
+def export(
+    filters: Annotated[ExportFilters, Query()],
+    db: DbSession,
+    user: CurrentUser,
+    today: Today,
+) -> Response:
+    """Baixa o relatório do período em Excel (`xlsx`: resumo, categorias, mensal e todas
+    as transações) ou PDF (resumo, categorias, gráfico mensal e maiores despesas).
+    Padrão: mês atual."""
+    base = ReportFilters(
+        start_date=filters.start_date, end_date=filters.end_date, account_id=filters.account_id
+    )
+    bundle = exports.build_bundle(db, user.id, base, today)
+    name = f"fintrack-relatorio-{bundle.period.start_date}_{bundle.period.end_date}"
+    if filters.format == "xlsx":
+        content, media_type = exports.to_excel(bundle), XLSX_MEDIA_TYPE
+    else:
+        content, media_type = exports.to_pdf(bundle), "application/pdf"
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{name}.{filters.format}"'},
+    )

@@ -26,6 +26,10 @@ class ByCategoryFilters(ReportFilters):
     kind: Literal["expense", "income"] = "expense"
 
 
+class ExportFilters(ReportFilters):
+    format: Literal["xlsx", "pdf"] = "xlsx"
+
+
 class TopExpensesFilters(ReportFilters):
     limit: int = Field(10, ge=1, le=50)
 
