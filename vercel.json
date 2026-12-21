@@ -7,7 +7,7 @@
   "functions": {
     "app/main.py": {
       "maxDuration": 30,
-      "excludeFiles": "{tests/**,docker/**,docs/**,.github/**,htmlcov/**,.venv/**}"
+      "excludeFiles": "{tests/**,docker/**,docs/**,frontend/**,.github/**,htmlcov/**,.venv/**}"
     }
   }
 }

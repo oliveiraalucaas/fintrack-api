@@ -1,4 +1,4 @@
-.PHONY: install up down db lint format typecheck test migrate revision run seed
+.PHONY: install up down db lint format typecheck test migrate revision run seed frontend
 
 install:  ## cria o ambiente virtual e instala as dependências
 	python3 -m venv .venv && .venv/bin/pip install -e ".[dev]" && .venv/bin/pre-commit install
@@ -35,3 +35,6 @@ run:
 
 seed:  ## cria o usuário demo (demo@fintrack.dev / demo1234) com 6 meses de dados fictícios
 	.venv/bin/python -m app.scripts.seed
+
+frontend:  ## interface Streamlit apontando para a API local
+	cd frontend && python3 -m venv .venv && .venv/bin/pip install -q -r requirements-dev.txt && FINTRACK_API_URL=http://localhost:8000 .venv/bin/streamlit run app.py
