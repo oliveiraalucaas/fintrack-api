@@ -63,12 +63,59 @@ def login(email: str, password: str) -> None:
     st.rerun()
 
 
+def google_enabled() -> bool:
+    """O botão do Google só aparece com a seção [auth] configurada nos secrets."""
+    try:
+        return "auth" in st.secrets
+    except Exception:  # sem secrets.toml
+        return False
+
+
+def google_session() -> None:
+    """Quem voltou do Google tem o ID token no cookie do Streamlit: troca pelo JWT da API."""
+    if st.session_state.get("token") or not google_enabled() or not st.user.is_logged_in:
+        return
+    id_token = st.user.tokens.get("id")
+    if not id_token:
+        st.session_state["google_error"] = "o Streamlit não expôs o ID token (expose_tokens)"
+        return
+    try:
+        result = FinTrackClient().google_login(id_token)
+        user = FinTrackClient(result["access_token"]).get("/users/me")
+    except ApiError as exc:
+        st.session_state["google_error"] = exc.detail
+        return
+    st.session_state.pop("google_error", None)
+    st.session_state["token"] = result["access_token"]
+    st.session_state["user"] = user
+    st.session_state["via_google"] = True
+    if result.get("account_linked"):
+        st.session_state["notice"] = (
+            "Sua conta foi ligada ao Google. A partir de agora, entre pelo botão do Google."
+        )
+
+
+def google_login_section() -> None:
+    if not google_enabled():
+        return
+    error = st.session_state.get("google_error")
+    if error and st.user.is_logged_in:
+        st.error(f"Não deu para entrar com o Google: {error}")
+        if st.button("Tentar de novo com o Google", width="stretch"):
+            st.session_state.pop("google_error", None)
+            st.logout()
+        return
+    if st.button("Entrar com o Google", width="stretch"):
+        st.login()
+
+
 def login_page() -> None:
     st.title("FinTrack")
     st.caption("Importe extratos, categorize gastos automaticamente e acompanhe suas metas.")
     left, right = st.columns(2, gap="large")
     with left:
         st.subheader("Entrar")
+        google_login_section()
         with st.form("login"):
             email = st.text_input("E-mail")
             password = st.text_input("Senha", type="password")
@@ -402,6 +449,7 @@ PAGES = {
 
 
 def main() -> None:
+    google_session()
     if not st.session_state.get("token"):
         login_page()
         return
@@ -412,9 +460,14 @@ def main() -> None:
         page = st.radio("Navegação", list(PAGES), label_visibility="collapsed")
         st.divider()
         if st.button("Sair", width="stretch"):
+            via_google = st.session_state.get("via_google")
             st.session_state.clear()
+            if via_google:
+                st.logout()  # apaga também o cookie do Google, senão entraria de novo
             st.rerun()
         st.caption("[Documentação da API](https://fintrack-api-psi.vercel.app/docs)")
+    if notice := st.session_state.pop("notice", None):
+        st.success(notice)
     PAGES[page]()
 
 

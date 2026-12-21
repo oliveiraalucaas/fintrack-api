@@ -1,7 +1,11 @@
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.google import GoogleIdentity
 from app.core.security import hash_password, verify_password
 from app.models.user import User
 from app.schemas.user import UserCreate
@@ -13,8 +17,31 @@ class EmailAlreadyRegisteredError(Exception):
     pass
 
 
+class GoogleAccountConflictError(Exception):
+    """O e-mail já está ligado a outra conta Google."""
+
+
+class InactiveUserError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class GoogleLoginResult:
+    user: User
+    linked: bool  # uma conta com senha acabou de ser ligada ao Google
+
+
 def get_by_email(db: Session, email: str) -> User | None:
     return db.scalar(select(User).where(User.email == email.strip().lower()))
+
+
+def _new_user_with_defaults(db: Session, user: User) -> User:
+    db.add(user)
+    db.flush()
+    add_default_categories(db, user.id)
+    db.flush()
+    add_default_rules(db, user.id)
+    return user
 
 
 def create_user(db: Session, data: UserCreate) -> User:
@@ -25,12 +52,8 @@ def create_user(db: Session, data: UserCreate) -> User:
         full_name=data.full_name,
         hashed_password=hash_password(data.password),
     )
-    db.add(user)
     try:
-        db.flush()
-        add_default_categories(db, user.id)
-        db.flush()
-        add_default_rules(db, user.id)
+        _new_user_with_defaults(db, user)
         db.commit()
     except IntegrityError as exc:  # corrida entre dois cadastros com o mesmo e-mail
         db.rollback()
@@ -46,3 +69,49 @@ def authenticate(db: Session, email: str, password: str) -> User | None:
     if user is None or not user.is_active:
         return None
     return user
+
+
+def _find_or_link_google(db: Session, identity: GoogleIdentity) -> GoogleLoginResult | None:
+    user = db.scalar(select(User).where(User.google_sub == identity.sub))
+    if user is not None:
+        return GoogleLoginResult(user, linked=False)
+    user = get_by_email(db, identity.email)
+    if user is None:
+        return None
+    if not user.is_active:
+        raise InactiveUserError
+    if user.google_sub is not None:  # o e-mail já é de outra conta Google
+        raise GoogleAccountConflictError
+    # O cadastro com senha não confirma o e-mail; o Google confirma. Quem criou a conta
+    # com este e-mail pode não ser o dono dele, então a senha e os tokens antigos deixam
+    # de valer: a partir de agora a conta entra só pelo Google.
+    linked = user.hashed_password is not None
+    user.google_sub = identity.sub
+    user.hashed_password = None
+    user.tokens_valid_after = datetime.now(UTC)
+    db.commit()
+    return GoogleLoginResult(user, linked=linked)
+
+
+def login_with_google(db: Session, identity: GoogleIdentity) -> GoogleLoginResult:
+    """Entra com uma identidade do Google já validada: acha a conta, liga pelo e-mail
+    ou cria uma nova. Continua valendo uma conta por e-mail."""
+    for attempt in range(2):
+        result = _find_or_link_google(db, identity)
+        if result is None:
+            user = User(email=identity.email, full_name=identity.name, google_sub=identity.sub)
+            try:
+                _new_user_with_defaults(db, user)
+                db.commit()
+            except IntegrityError:
+                # corrida: outro login com o mesmo e-mail/conta Google criou a conta antes
+                db.rollback()
+                if attempt == 0:
+                    continue
+                raise
+            db.refresh(user)
+            result = GoogleLoginResult(user, linked=False)
+        if not result.user.is_active:
+            raise InactiveUserError
+        return result
+    raise AssertionError("unreachable")  # pragma: no cover

@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     # quem faz o pool é o PgBouncer do Neon, então o app não mantém conexões abertas.
     vercel: bool = False
 
+    # Client ID do OAuth do Google (o mesmo da interface). Sem ele, POST /auth/google responde 503.
+    google_client_id: str | None = None
+
     rate_limit_enabled: bool = True
     # Atrás de um proxy confiável (Vercel), o IP real do cliente vem no X-Forwarded-For.
     # Fora dele o cabeçalho pode ser forjado, então só é lido quando isto (ou VERCEL) é true.

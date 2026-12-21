@@ -26,6 +26,7 @@ class Limit:
 LOGIN_PER_IP = Limit("login:ip", max_hits=10, window_seconds=60)
 # Por conta: segura um ataque distribuído (muitos IPs) contra o mesmo e-mail.
 LOGIN_PER_ACCOUNT = Limit("login:email", max_hits=30, window_seconds=15 * 60)
+GOOGLE_LOGIN_PER_IP = Limit("login-google:ip", max_hits=10, window_seconds=60)
 REGISTER_PER_IP = Limit("register:ip", max_hits=5, window_seconds=60 * 60)
 IMPORT_PER_USER = Limit("import:user", max_hits=30, window_seconds=60 * 60)
 

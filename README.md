@@ -21,6 +21,7 @@ API REST de finanças pessoais em **Python + FastAPI**. Você importa o extrato 
 ## Funcionalidades
 
 - **Autenticação JWT**: cadastro e login (fluxo OAuth2 password, que funciona no botão Authorize do Swagger), senhas com hash Argon2id
+- **Login com o Google** (`POST /auth/google`): a API valida o ID token do Google (assinatura RS256 com as chaves públicas do Google, `aud`, `iss`, validade e e-mail verificado), cria a conta no primeiro acesso e continua com **uma conta por e-mail**
 - **Rate limiting**: login (10/min por IP e 30 a cada 15 min por e-mail), cadastro (5/h por IP) e importação (30/h por usuário), com resposta 429 e `Retry-After`
 - **Contas e transações**: CRUD com saldo calculado, filtros (período, conta, categoria, receita/despesa, busca) e paginação
 - **Importação de extratos**:
@@ -42,7 +43,7 @@ API REST de finanças pessoais em **Python + FastAPI**. Você importa o extrato 
 
 ## Interface web (Streamlit)
 
-A pasta [`frontend/`](frontend/) tem uma interface em **Streamlit** que consome a API: painel com indicadores, gráficos e metas, lista de transações com filtros, importação de extratos, sugestões de regras e exportação em Excel e PDF. Ela tem um botão para entrar com a conta demo e está no ar em **https://lom-fintrack-api.streamlit.app** (Streamlit Community Cloud).
+A pasta [`frontend/`](frontend/) tem uma interface em **Streamlit** que consome a API: painel com indicadores, gráficos e metas, lista de transações com filtros, importação de extratos, sugestões de regras e exportação em Excel e PDF. Ela tem botões para entrar com a conta demo ou com o Google e está no ar em **https://lom-fintrack-api.streamlit.app** (Streamlit Community Cloud).
 
 ![Demonstração da interface: login demo, painel, transações, regras e exportação](docs/screenshots/demo.gif)
 
@@ -55,6 +56,8 @@ cd frontend && pip install -r requirements.txt && streamlit run app.py
 ```
 
 A URL da API vem de `FINTRACK_API_URL` (padrão: a API de produção). A interface tem os próprios testes (`frontend/tests`, com o `AppTest` do Streamlit e uma API falsa em memória), que rodam num job separado do CI.
+
+**Login com o Google na interface:** o Streamlit faz o fluxo OpenID Connect (`st.login`) e entrega o ID token para a API, que devolve o JWT dela. A configuração fica em `.streamlit/secrets.toml` (veja [`secrets.toml.example`](frontend/.streamlit/secrets.toml.example)); sem ela o botão não aparece.
 
 **Deploy no Streamlit Community Cloud:** em [share.streamlit.io](https://share.streamlit.io), *Create app*, escolha este repositório, branch `main` e *Main file path* `frontend/app.py`. As dependências vêm de `frontend/requirements.txt`.
 
@@ -122,10 +125,13 @@ tests/                # pytest num Postgres real
 | Rate limiting com contador no **Postgres** (`INSERT ... ON CONFLICT` atômico) | Na Vercel cada requisição pode cair numa instância diferente: um contador em memória não limitaria nada |
 | A tentativa de login é gravada (commit) **antes** de checar a senha | Senão o rollback de um 401 apagaria a tentativa e o limite nunca seria atingido |
 | `X-Forwarded-For` só é lido atrás de um proxy confiável | Fora da Vercel o cabeçalho pode ser forjado para escapar do limite |
+| Login com o Google: a conta é achada pelo `sub` do Google, não pelo e-mail | O `sub` não muda; o e-mail pode mudar no Google |
+| Ao ligar uma conta com senha ao Google, a senha e os tokens antigos deixam de valer | O cadastro com senha não confirma o e-mail: quem criou a conta antes pode não ser o dono do e-mail (ataque de *pre-account hijacking*) |
+| `CHECK` no banco: toda conta tem senha ou Google | Nenhuma conta fica sem jeito de entrar |
 
 ## Qualidade
 
-- **200+ testes** com pytest num **PostgreSQL real** (cada teste roda numa transação desfeita no fim), com **99% de cobertura**
+- **280+ testes** com pytest num **PostgreSQL real** (cada teste roda numa transação desfeita no fim), com **99% de cobertura**
 - Os relatórios são conferidos contra valores calculados à mão
 - **Testes de mutação manuais** em cada fase: cada regra importante foi removida de propósito para confirmar que algum teste falha
 - **mypy strict**, **ruff** (lint e formatação) e pre-commit
@@ -181,6 +187,7 @@ Os previews estão desativados (`ignoreCommand` em `vercel.json`): a validação
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | Validade do token (padrão: 60) |
 | `RATE_LIMIT_ENABLED` | Liga ou desliga o rate limiting (padrão: true) |
 | `TRUST_PROXY_HEADERS` | Lê o IP do `X-Forwarded-For` (já ligado na Vercel) |
+| `GOOGLE_CLIENT_ID` | Client ID do OAuth do Google, o mesmo da interface. Sem ele, `POST /auth/google` responde 503 |
 
 ## Roadmap
 
@@ -197,6 +204,7 @@ Os previews estão desativados (`ignoreCommand` em `vercel.json`): a validação
 - [x] Sugestão de regras a partir das correções manuais
 - [x] Dependabot e CodeQL
 - [x] GIF de demonstração e badge de cobertura gerado pelo CI
+- [x] Login com o Google (API e interface)
 
 ## Licença
 

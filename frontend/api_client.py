@@ -61,6 +61,14 @@ class FinTrackClient:
         self.token = str(response.json()["access_token"])
         return self.token
 
+    def google_login(self, id_token: str) -> dict[str, Any]:
+        """Troca o ID token do Google pelo JWT da API."""
+        body: dict[str, Any] = self._request(
+            "POST", "/auth/google", json={"id_token": id_token}
+        ).json()
+        self.token = str(body["access_token"])
+        return body
+
     def register(self, email: str, full_name: str, password: str) -> None:
         self._request(
             "POST",
