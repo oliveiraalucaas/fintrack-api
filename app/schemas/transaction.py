@@ -1,0 +1,82 @@
+import datetime as dt
+from datetime import datetime
+from typing import Annotated, Literal, Self
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+
+from app.schemas.common import Money
+
+Description = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+Notes = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
+
+
+class TransactionCreate(BaseModel):
+    account_id: int
+    category_id: int | None = None
+    date: dt.date
+    description: Description
+    amount: Money = Field(description="Negativo para despesa, positivo para receita")
+    notes: Notes | None = None
+
+    @model_validator(mode="after")
+    def _amount_not_zero(self) -> Self:
+        if self.amount == 0:
+            raise ValueError("amount não pode ser zero")
+        return self
+
+
+class TransactionUpdate(BaseModel):
+    """Atualização parcial: só os campos enviados mudam. `category_id: null` remove a categoria."""
+
+    account_id: int | None = None
+    category_id: int | None = None
+    date: dt.date | None = None
+    description: Description | None = None
+    amount: Money | None = None
+    notes: Notes | None = None
+
+    @model_validator(mode="after")
+    def _validate(self) -> Self:
+        for field in ("account_id", "date", "description", "amount"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} não pode ser nulo")
+        if self.amount is not None and self.amount == 0:
+            raise ValueError("amount não pode ser zero")
+        return self
+
+
+class TransactionRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    account_id: int
+    category_id: int | None
+    date: dt.date
+    description: str
+    amount: Money
+    notes: str | None
+    created_at: datetime
+
+
+class TransactionFilters(BaseModel):
+    """Filtros da listagem de transações (todos opcionais, combinados com E)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    start_date: dt.date | None = Field(None, description="Data inicial (inclusiva)")
+    end_date: dt.date | None = Field(None, description="Data final (inclusiva)")
+    account_id: int | None = None
+    category_id: int | None = None
+    uncategorized: bool | None = Field(None, description="true: só as sem categoria")
+    kind: Literal["income", "expense"] | None = Field(
+        None, description="income: valores positivos; expense: negativos"
+    )
+    search: str | None = Field(None, max_length=100, description="Busca na descrição")
+    limit: int = Field(50, ge=1, le=200)
+    offset: int = Field(0, ge=0)
+
+    @model_validator(mode="after")
+    def _valid_period(self) -> Self:
+        if self.start_date and self.end_date and self.start_date > self.end_date:
+            raise ValueError("start_date precisa ser anterior ou igual a end_date")
+        return self

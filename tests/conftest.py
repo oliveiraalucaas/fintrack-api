@@ -75,3 +75,25 @@ def make_user(db: Session) -> Callable[..., User]:
 def auth_headers(make_user: Callable[..., User]) -> dict[str, str]:
     user = make_user()
     return {"Authorization": f"Bearer {create_access_token(str(user.id))}"}
+
+
+@pytest.fixture
+def other_headers(make_user: Callable[..., User]) -> dict[str, str]:
+    """Token de um segundo usuário, para testar isolamento de dados."""
+    user = make_user(email="bruno@example.com", full_name="Bruno Costa")
+    return {"Authorization": f"Bearer {create_access_token(str(user.id))}"}
+
+
+@pytest.fixture
+def account_id(client: TestClient, auth_headers: dict[str, str]) -> int:
+    response = client.post(
+        "/accounts", json={"name": "Nubank", "type": "checking"}, headers=auth_headers
+    )
+    assert response.status_code == 201
+    return int(response.json()["id"])
+
+
+@pytest.fixture
+def category_ids(client: TestClient, auth_headers: dict[str, str]) -> dict[str, int]:
+    """Categorias padrão do usuário principal, por nome."""
+    return {c["name"]: c["id"] for c in client.get("/categories", headers=auth_headers).json()}

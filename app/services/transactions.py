@@ -1,0 +1,104 @@
+from sqlalchemy import Select, func, select
+from sqlalchemy.orm import Session
+
+from app.models.account import Account
+from app.models.category import Category
+from app.models.transaction import Transaction
+from app.schemas.transaction import TransactionCreate, TransactionFilters, TransactionUpdate
+from app.services.errors import InvalidReferenceError, NotFoundError
+
+
+def get_owned(db: Session, user_id: int, transaction_id: int) -> Transaction:
+    transaction = db.scalar(
+        select(Transaction).where(Transaction.id == transaction_id, Transaction.user_id == user_id)
+    )
+    if transaction is None:
+        raise NotFoundError("transação não encontrada")
+    return transaction
+
+
+def _ensure_account(db: Session, user_id: int, account_id: int) -> None:
+    exists = db.scalar(
+        select(Account.id).where(Account.id == account_id, Account.user_id == user_id)
+    )
+    if exists is None:
+        raise InvalidReferenceError("account_id não corresponde a uma conta sua")
+
+
+def _ensure_category(db: Session, user_id: int, category_id: int | None) -> None:
+    if category_id is None:
+        return
+    exists = db.scalar(
+        select(Category.id).where(Category.id == category_id, Category.user_id == user_id)
+    )
+    if exists is None:
+        raise InvalidReferenceError("category_id não corresponde a uma categoria sua")
+
+
+def _apply_filters(
+    query: Select[Transaction], user_id: int, filters: TransactionFilters
+) -> Select[Transaction]:
+    query = query.where(Transaction.user_id == user_id)
+    if filters.start_date:
+        query = query.where(Transaction.date >= filters.start_date)
+    if filters.end_date:
+        query = query.where(Transaction.date <= filters.end_date)
+    if filters.account_id is not None:
+        query = query.where(Transaction.account_id == filters.account_id)
+    if filters.category_id is not None:
+        query = query.where(Transaction.category_id == filters.category_id)
+    if filters.uncategorized is True:
+        query = query.where(Transaction.category_id.is_(None))
+    elif filters.uncategorized is False:
+        query = query.where(Transaction.category_id.is_not(None))
+    if filters.kind == "income":
+        query = query.where(Transaction.amount > 0)
+    elif filters.kind == "expense":
+        query = query.where(Transaction.amount < 0)
+    if filters.search:
+        escaped = filters.search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        query = query.where(Transaction.description.ilike(f"%{escaped}%", escape="\\"))
+    return query
+
+
+def list_transactions(
+    db: Session, user_id: int, filters: TransactionFilters
+) -> tuple[list[Transaction], int]:
+    filtered = _apply_filters(select(Transaction), user_id, filters)
+    total = db.scalar(select(func.count()).select_from(filtered.subquery())) or 0
+    items = db.scalars(
+        filtered.order_by(Transaction.date.desc(), Transaction.id.desc())
+        .limit(filters.limit)
+        .offset(filters.offset)
+    )
+    return list(items), total
+
+
+def create_transaction(db: Session, user_id: int, data: TransactionCreate) -> Transaction:
+    _ensure_account(db, user_id, data.account_id)
+    _ensure_category(db, user_id, data.category_id)
+    transaction = Transaction(user_id=user_id, **data.model_dump())
+    db.add(transaction)
+    db.commit()
+    db.refresh(transaction)
+    return transaction
+
+
+def update_transaction(
+    db: Session, user_id: int, transaction: Transaction, data: TransactionUpdate
+) -> Transaction:
+    changes = data.model_dump(exclude_unset=True)
+    if "account_id" in changes:
+        _ensure_account(db, user_id, changes["account_id"])
+    if "category_id" in changes:
+        _ensure_category(db, user_id, changes["category_id"])
+    for field, value in changes.items():
+        setattr(transaction, field, value)
+    db.commit()
+    db.refresh(transaction)
+    return transaction
+
+
+def delete_transaction(db: Session, transaction: Transaction) -> None:
+    db.delete(transaction)
+    db.commit()
