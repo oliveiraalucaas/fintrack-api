@@ -42,7 +42,7 @@ make test         # pytest + cobertura
 
 - [x] **Fase 0:** fundação (estrutura, Docker, Alembic, CI)
 - [x] **Fase 1:** autenticação com JWT
-- [ ] **Fase 2:** contas e transações (CRUD)
+- [x] **Fase 2:** contas e transações (CRUD)
 - [ ] **Fase 3:** importação de extratos CSV/OFX
 - [ ] **Fase 4:** categorização automática
 - [ ] **Fase 5:** relatórios e metas de orçamento

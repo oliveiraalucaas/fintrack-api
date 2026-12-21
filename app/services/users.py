@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from app.core.security import hash_password, verify_password
 from app.models.user import User
 from app.schemas.user import UserCreate
+from app.services.categories import add_default_categories
 
 
 class EmailAlreadyRegisteredError(Exception):
@@ -25,6 +26,8 @@ def create_user(db: Session, data: UserCreate) -> User:
     )
     db.add(user)
     try:
+        db.flush()
+        add_default_categories(db, user.id)
         db.commit()
     except IntegrityError as exc:  # corrida entre dois cadastros com o mesmo e-mail
         db.rollback()

@@ -1,0 +1,22 @@
+class DomainError(Exception):
+    """Erro de regra de negócio, convertido em resposta HTTP pelos handlers em app.main."""
+
+    status_code = 400
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+        self.detail = detail
+
+
+class NotFoundError(DomainError):
+    status_code = 404
+
+
+class ConflictError(DomainError):
+    status_code = 409
+
+
+class InvalidReferenceError(DomainError):
+    """O corpo da requisição aponta para um recurso que não existe ou não é do usuário."""
+
+    status_code = 422

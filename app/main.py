@@ -1,7 +1,15 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 
-from app.api.routes import auth, health, users
+from app.api.routes import accounts, auth, categories, health, transactions, users
 from app.core.config import get_settings
+from app.services.errors import DomainError
+
+
+async def domain_error_handler(_: Request, exc: Exception) -> JSONResponse:
+    if not isinstance(exc, DomainError):  # pragma: no cover - registrado só para DomainError
+        raise exc
+    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
 
 
 def create_app() -> FastAPI:
@@ -11,12 +19,14 @@ def create_app() -> FastAPI:
         version="0.1.0",
         description=(
             "API de finanças pessoais: importe extratos bancários, categorize gastos "
-            "automaticamente e acompanhe relatórios e metas de orçamento."
+            "automaticamente e acompanhe relatórios e metas de orçamento.\n\n"
+            'Valores monetários trafegam como string decimal (ex.: `"-42.90"`); '
+            "negativo é despesa e positivo é receita."
         ),
     )
-    app.include_router(health.router)
-    app.include_router(auth.router)
-    app.include_router(users.router)
+    app.add_exception_handler(DomainError, domain_error_handler)
+    for module in (health, auth, users, accounts, categories, transactions):
+        app.include_router(module.router)
     return app
 
 
