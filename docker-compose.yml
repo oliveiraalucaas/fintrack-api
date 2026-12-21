@@ -29,5 +29,15 @@ services:
       db:
         condition: service_healthy
 
+  frontend:
+    build: ./frontend
+    container_name: fintrack-frontend
+    environment:
+      FINTRACK_API_URL: http://api:8000
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-8501}:8501"
+    depends_on:
+      - api
+
 volumes:
   pgdata:

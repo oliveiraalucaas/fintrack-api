@@ -38,6 +38,22 @@ API REST de finanças pessoais em **Python + FastAPI**. Você importa o extrato 
 
 ![Relatório de gastos por categoria no Swagger](docs/screenshots/swagger-report-by-category.png)
 
+## Interface web (Streamlit)
+
+A pasta [`frontend/`](frontend/) tem uma interface em **Streamlit** que consome a API: painel com indicadores, gráficos e metas, lista de transações com filtros, importação de extratos, sugestões de regras e exportação em Excel e PDF. Ela tem um botão para entrar com a conta demo.
+
+![Painel da interface Streamlit](docs/screenshots/streamlit-painel.png)
+
+```bash
+make frontend     # interface em http://localhost:8501 apontando para a API local
+# ou, para usar a API de produção:
+cd frontend && pip install -r requirements.txt && streamlit run app.py
+```
+
+A URL da API vem de `FINTRACK_API_URL` (padrão: a API de produção). A interface tem os próprios testes (`frontend/tests`, com o `AppTest` do Streamlit e uma API falsa em memória), que rodam num job separado do CI.
+
+**Deploy no Streamlit Community Cloud:** em [share.streamlit.io](https://share.streamlit.io), *Create app*, escolha este repositório, branch `main` e *Main file path* `frontend/app.py`. As dependências vêm de `frontend/requirements.txt`.
+
 ## Exemplo rápido
 
 ```bash
@@ -117,14 +133,14 @@ tests/                # pytest num Postgres real
 
 Requer Python 3.12+ e Docker.
 
-### Tudo no Docker
+### Tudo no Docker (API, banco e interface)
 
 ```bash
 docker compose up --build
 docker compose exec api python -m app.scripts.seed   # opcional: usuário demo
 ```
 
-API em http://localhost:8000/docs
+API em http://localhost:8000/docs e interface em http://localhost:8501
 
 ### Ambiente de desenvolvimento
 
@@ -172,7 +188,7 @@ Os previews estão desativados (`ignoreCommand` em `vercel.json`): a validação
 - [x] **Fase 5:** relatórios e metas de orçamento
 - [x] **Fase 6:** deploy e documentação final
 - [x] Rate limiting no login, no cadastro e na importação
-- [ ] Frontend em Streamlit consumindo a API
+- [x] Interface em Streamlit consumindo a API
 - [x] Exportar relatórios em PDF ou Excel
 
 ## Licença
