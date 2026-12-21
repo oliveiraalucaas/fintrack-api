@@ -31,6 +31,7 @@ API REST de finanças pessoais em **Python + FastAPI**. Você importa o extrato 
   - 80 regras padrão em PT-BR (iFood, Uber, Netflix, farmácia...) e regras editáveis pelo usuário
   - A comparação ignora acentos e o sinal do valor é respeitado
   - Categorizações manuais nunca são sobrescritas
+  - **Sugestão de regras**: estabelecimentos que você categorizou à mão 2+ vezes viram regras sugeridas (`GET /rules/suggestions`)
 - **Relatórios com pandas**: resumo do período com taxa de poupança, gastos por categoria, evolução mês a mês e maiores despesas
 - **Metas de orçamento**: limite mensal por categoria, com status `ok`, `warning` (a partir de 80%) ou `exceeded`
 
