@@ -41,3 +41,14 @@ class RuleTestResult(BaseModel):
     matched: bool
     rule_id: int | None = None
     category_id: int | None = None
+
+
+class RuleSuggestion(BaseModel):
+    """Regra sugerida. Para aceitar, envie pattern, match_type e category_id para POST /rules."""
+
+    pattern: str
+    match_type: MatchType
+    category_id: int
+    category_name: str
+    occurrences: int = Field(description="Transações categorizadas à mão que a regra cobriria")
+    examples: list[str]
