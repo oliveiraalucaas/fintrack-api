@@ -221,3 +221,21 @@ def test_me_with_token_of_inactive_user_returns_401(
     response = client.get("/users/me", headers={"Authorization": f"Bearer {token}"})
 
     assert response.status_code == 401
+
+
+def test_database_urls_are_normalized_to_psycopg() -> None:
+    settings = Settings(
+        database_url="postgres://u:p@host/db?sslmode=require",
+        database_url_unpooled="postgresql://u:p@direct/db",
+    )
+
+    assert settings.database_url == "postgresql+psycopg://u:p@host/db?sslmode=require"
+    assert settings.migration_database_url == "postgresql+psycopg://u:p@direct/db"
+    assert Settings(database_url="sqlite:///x.db").migration_database_url == "sqlite:///x.db"
+
+
+def test_root_redirects_to_docs(client: TestClient) -> None:
+    response = client.get("/", follow_redirects=False)
+
+    assert response.status_code == 307
+    assert response.headers["location"] == "/docs"

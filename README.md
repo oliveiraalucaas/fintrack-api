@@ -1,42 +1,156 @@
 # FinTrack API
 
-API de finanças pessoais em **Python + FastAPI**: importe extratos bancários (CSV/OFX), categorize gastos automaticamente e acompanhe relatórios e metas de orçamento.
+[![CI](https://github.com/oliveiraalucaas/fintrack-api/actions/workflows/ci.yml/badge.svg)](https://github.com/oliveiraalucaas/fintrack-api/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white)
+![Cobertura](https://img.shields.io/badge/cobertura-99%25-brightgreen)
+[![Licença: MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-blue)](LICENSE)
 
-> 🚧 Em desenvolvimento, uma fase por vez. Veja o [roadmap](#roadmap).
+API REST de finanças pessoais em **Python + FastAPI**. Você importa o extrato do banco (CSV ou OFX), a API categoriza os gastos sozinha e devolve relatórios e o acompanhamento de metas de orçamento.
 
-## Stack
+**🔗 API no ar:** https://fintrack-api-psi.vercel.app/docs
 
-FastAPI · SQLAlchemy 2 · Alembic · PostgreSQL · Pydantic · Pandas · pytest · Docker · GitHub Actions
+> **Teste agora:** no Swagger, clique em **Authorize** e entre com `demo@fintrack.dev` / `demo1234`. O usuário demo tem 6 meses de dados fictícios e é recriado a cada deploy.
 
-## Como rodar
+![Swagger da FinTrack API](docs/screenshots/swagger-overview.png)
 
-### Com Docker (API + banco)
+## Funcionalidades
+
+- **Autenticação JWT**: cadastro e login (fluxo OAuth2 password, que funciona no botão Authorize do Swagger), senhas com hash Argon2id
+- **Contas e transações**: CRUD com saldo calculado, filtros (período, conta, categoria, receita/despesa, busca) e paginação
+- **Importação de extratos**:
+  - CSV da conta e da fatura do Nubank, OFX e CSV genérico, com o formato detectado sozinho
+  - Aceita UTF-8 ou Latin-1, separador `,` ou `;` e valores como `1.234,56`
+  - Reimportar o mesmo arquivo **não duplica** transações
+  - Linhas com erro são relatadas uma a uma, sem derrubar o arquivo inteiro
+  - Toda importação pode ser desfeita
+- **Categorização automática**:
+  - 80 regras padrão em PT-BR (iFood, Uber, Netflix, farmácia...) e regras editáveis pelo usuário
+  - A comparação ignora acentos e o sinal do valor é respeitado
+  - Categorizações manuais nunca são sobrescritas
+- **Relatórios com pandas**: resumo do período com taxa de poupança, gastos por categoria, evolução mês a mês e maiores despesas
+- **Metas de orçamento**: limite mensal por categoria, com status `ok`, `warning` (a partir de 80%) ou `exceeded`
+
+![Relatório de gastos por categoria no Swagger](docs/screenshots/swagger-report-by-category.png)
+
+## Exemplo rápido
+
+```bash
+API=https://fintrack-api-psi.vercel.app
+
+# login (devolve um JWT)
+TOKEN=$(curl -s -X POST $API/auth/login -d 'username=demo@fintrack.dev&password=demo1234' | jq -r .access_token)
+
+# importar um extrato OFX para a conta 1
+curl -X POST $API/imports -H "Authorization: Bearer $TOKEN" \
+  -F account_id=1 -F file=@extrato.ofx
+
+# gastos do mês por categoria
+curl "$API/reports/by-category" -H "Authorization: Bearer $TOKEN"
+```
+
+## Arquitetura
+
+```mermaid
+flowchart LR
+    C[Cliente / Swagger] -->|HTTP + JWT| R[Rotas FastAPI<br/>app/api/routes]
+    R -->|valida com| S[Schemas Pydantic<br/>app/schemas]
+    R --> SV[Serviços<br/>app/services]
+    SV --> IMP[Importadores CSV/OFX<br/>app/services/importers]
+    SV --> CAT[Motor de regras<br/>categorization.py]
+    SV --> REP[Relatórios pandas<br/>reports.py]
+    SV --> M[Models SQLAlchemy 2<br/>app/models]
+    M --> DB[(PostgreSQL)]
+    A[Alembic] -->|migrações| DB
+```
+
+```
+app/
+├── api/routes/       # endpoints: só HTTP (entrada, saída, status)
+├── api/deps.py       # injeção de dependências: sessão, usuário atual, data
+├── core/             # configuração, segurança (JWT, hash), utilitários numéricos
+├── db/               # engine, sessão e base declarativa
+├── models/           # tabelas (SQLAlchemy 2, tipado)
+├── schemas/          # contratos da API (Pydantic v2)
+├── services/         # regras de negócio, sem depender de HTTP
+│   └── importers/    # parsers de extrato (biblioteca padrão)
+└── scripts/          # seed de demonstração e build de produção
+migrations/           # Alembic
+tests/                # pytest num Postgres real
+```
+
+## Decisões técnicas
+
+| Decisão | Por quê |
+|---|---|
+| Dinheiro em `Numeric(14,2)` no banco e string decimal no JSON (`"-42.90"`) | `float` não representa centavos com exatidão |
+| Relatórios calculados em **centavos inteiros** no pandas | Os totais sempre fecham, sem erro de arredondamento |
+| Percentuais com `Decimal` e `ROUND_HALF_UP` | O `round()` de float transforma 110,05% em 110,0% |
+| Deduplicação por **fingerprint** + índice único parcial no Postgres | O FITID do banco quando existe; senão data, valor, descrição e nº da ocorrência (duas compras iguais no mesmo dia continuam sendo duas) |
+| `categorized_by = manual \| rule` | Reaplicar regras nunca desfaz uma escolha do usuário |
+| Regra de despesa só vale para valor negativo (e de receita, para positivo) | Evita que "PIX recebido" vire despesa |
+| CHECK constraints e FKs com `CASCADE`, `RESTRICT` e `SET NULL` | Integridade garantida também no banco, não só na API |
+| Erros de domínio (`NotFoundError`, `ConflictError`...) com um handler central | Os serviços não conhecem HTTP; as rotas ficam finas |
+| Recurso de outro usuário: 404 na URL, 422 no corpo | Não revela se o recurso existe |
+| Login com tempo constante para e-mail inexistente | Não revela quais e-mails estão cadastrados |
+| `NullPool` em ambiente serverless | Na Vercel quem faz o pool é o PgBouncer do Neon |
+
+## Qualidade
+
+- **200+ testes** com pytest num **PostgreSQL real** (cada teste roda numa transação desfeita no fim), com **99% de cobertura**
+- Os relatórios são conferidos contra valores calculados à mão
+- **Testes de mutação manuais** em cada fase: cada regra importante foi removida de propósito para confirmar que algum teste falha
+- **mypy strict**, **ruff** (lint e formatação) e pre-commit
+- CI no GitHub Actions: lint, tipos, migrações (`upgrade`, `downgrade` e `alembic check`), testes com cobertura mínima de 80% e build da imagem Docker
+- `main` protegida: só entra código por PR com o CI verde
+
+## Como rodar localmente
+
+Requer Python 3.12+ e Docker.
+
+### Tudo no Docker
 
 ```bash
 docker compose up --build
+docker compose exec api python -m app.scripts.seed   # opcional: usuário demo
 ```
 
-A API sobe em http://localhost:8000. A documentação interativa (Swagger) fica em http://localhost:8000/docs.
+API em http://localhost:8000/docs
 
-### Localmente (para desenvolver)
-
-Requer Python 3.12+ e Docker (para o Postgres).
+### Ambiente de desenvolvimento
 
 ```bash
-make install      # cria .venv e instala dependências + hooks do pre-commit
+make install      # cria .venv, instala dependências e hooks do pre-commit
 cp .env.example .env
 make db           # sobe só o Postgres (porta 5434)
 make migrate      # aplica as migrações
+make seed         # opcional: usuário demo com 6 meses de dados fictícios
 make run          # API com reload em http://localhost:8000
 ```
 
-### Qualidade
-
 ```bash
 make lint         # ruff
-make typecheck    # mypy (modo strict)
+make typecheck    # mypy (strict)
 make test         # pytest + cobertura
 ```
+
+## Deploy
+
+A produção roda na **Vercel** (função Python em `gru1`, São Paulo) com **Neon Postgres**. Cada merge na `main` dispara um deploy, cujo build (`app/scripts/vercel_build.py`):
+
+1. aplica as migrações do Alembic na conexão direta do Neon (`DATABASE_URL_UNPOOLED`)
+2. recria o usuário demo (dá para desligar com `SEED_DEMO_ON_DEPLOY=false`)
+
+Os previews estão desativados (`ignoreCommand` em `vercel.json`): a validação de cada PR acontece no CI.
+
+| Variável | Descrição |
+|---|---|
+| `DATABASE_URL` | Conexão do Postgres (aceita `postgres://`, `postgresql://` ou `postgresql+psycopg://`) |
+| `DATABASE_URL_UNPOOLED` | Opcional: conexão direta para as migrações |
+| `SECRET_KEY` | Chave do JWT; obrigatória, com 32+ caracteres, quando `ENVIRONMENT=production` |
+| `ENVIRONMENT` | `development` ou `production` |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | Validade do token (padrão: 60) |
 
 ## Roadmap
 
@@ -46,7 +160,10 @@ make test         # pytest + cobertura
 - [x] **Fase 3:** importação de extratos CSV/OFX
 - [x] **Fase 4:** categorização automática
 - [x] **Fase 5:** relatórios e metas de orçamento
-- [ ] **Fase 6:** deploy e documentação final
+- [x] **Fase 6:** deploy e documentação final
+- [ ] Rate limiting no login e no cadastro
+- [ ] Frontend em Streamlit consumindo a API
+- [ ] Exportar relatórios em PDF ou Excel
 
 ## Licença
 

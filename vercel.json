@@ -1,0 +1,13 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": [
+    "gru1"
+  ],
+  "ignoreCommand": "[ \"$VERCEL_ENV\" != \"production\" ]",
+  "functions": {
+    "app/main.py": {
+      "maxDuration": 30,
+      "excludeFiles": "{tests/**,docker/**,docs/**,.github/**,htmlcov/**,.venv/**}"
+    }
+  }
+}
