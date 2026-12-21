@@ -41,7 +41,7 @@ make test         # pytest + cobertura
 ## Roadmap
 
 - [x] **Fase 0:** fundação (estrutura, Docker, Alembic, CI)
-- [ ] **Fase 1:** autenticação com JWT
+- [x] **Fase 1:** autenticação com JWT
 - [ ] **Fase 2:** contas e transações (CRUD)
 - [ ] **Fase 3:** importação de extratos CSV/OFX
 - [ ] **Fase 4:** categorização automática
