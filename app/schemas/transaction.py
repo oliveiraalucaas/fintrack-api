@@ -55,6 +55,7 @@ class TransactionRead(BaseModel):
     description: str
     amount: Money
     notes: str | None
+    import_id: int | None
     created_at: datetime
 
 

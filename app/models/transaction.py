@@ -1,7 +1,7 @@
 import datetime as dt
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, Date, ForeignKey, Index, Numeric, String, Text
+from sqlalchemy import CheckConstraint, Date, ForeignKey, Index, Numeric, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, TimestampMixin
@@ -14,6 +14,14 @@ class Transaction(TimestampMixin, Base):
     __table_args__ = (
         CheckConstraint("amount <> 0", name="amount_not_zero"),
         Index("ix_transactions_user_id_date", "user_id", "date"),
+        # Deduplicação da importação: a mesma linha de extrato não entra duas vezes na conta.
+        Index(
+            "uq_transactions_account_id_fingerprint",
+            "account_id",
+            "fingerprint",
+            unique=True,
+            postgresql_where=text("fingerprint IS NOT NULL"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -28,3 +36,7 @@ class Transaction(TimestampMixin, Base):
     description: Mapped[str] = mapped_column(String(255))
     amount: Mapped[Decimal] = mapped_column(Numeric(14, 2))
     notes: Mapped[str | None] = mapped_column(Text)
+    import_id: Mapped[int | None] = mapped_column(
+        ForeignKey("statement_imports.id", ondelete="SET NULL"), index=True
+    )
+    fingerprint: Mapped[str | None] = mapped_column(String(64))

@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.models.account import Account
 from app.models.transaction import Transaction
 from app.schemas.account import AccountCreate, AccountRead, AccountUpdate
-from app.services.errors import ConflictError, NotFoundError
+from app.services.errors import ConflictError, InvalidReferenceError, NotFoundError
 
 
 def get_owned(db: Session, user_id: int, account_id: int) -> Account:
@@ -15,6 +15,14 @@ def get_owned(db: Session, user_id: int, account_id: int) -> Account:
     if account is None:
         raise NotFoundError("conta não encontrada")
     return account
+
+
+def get_owned_or_invalid(db: Session, user_id: int, account_id: int) -> Account:
+    """Como get_owned, mas para um id que veio no corpo da requisição (422, não 404)."""
+    try:
+        return get_owned(db, user_id, account_id)
+    except NotFoundError as exc:
+        raise InvalidReferenceError("account_id não corresponde a uma conta sua") from exc
 
 
 def _balances(db: Session, account_ids: list[int]) -> dict[int, Decimal]:
