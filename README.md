@@ -18,6 +18,7 @@ API REST de finanças pessoais em **Python + FastAPI**. Você importa o extrato 
 ## Funcionalidades
 
 - **Autenticação JWT**: cadastro e login (fluxo OAuth2 password, que funciona no botão Authorize do Swagger), senhas com hash Argon2id
+- **Rate limiting**: login (10/min por IP e 30 a cada 15 min por e-mail), cadastro (5/h por IP) e importação (30/h por usuário), com resposta 429 e `Retry-After`
 - **Contas e transações**: CRUD com saldo calculado, filtros (período, conta, categoria, receita/despesa, busca) e paginação
 - **Importação de extratos**:
   - CSV da conta e da fatura do Nubank, OFX e CSV genérico, com o formato detectado sozinho
@@ -95,6 +96,9 @@ tests/                # pytest num Postgres real
 | Recurso de outro usuário: 404 na URL, 422 no corpo | Não revela se o recurso existe |
 | Login com tempo constante para e-mail inexistente | Não revela quais e-mails estão cadastrados |
 | `NullPool` em ambiente serverless | Na Vercel quem faz o pool é o PgBouncer do Neon |
+| Rate limiting com contador no **Postgres** (`INSERT ... ON CONFLICT` atômico) | Na Vercel cada requisição pode cair numa instância diferente: um contador em memória não limitaria nada |
+| A tentativa de login é gravada (commit) **antes** de checar a senha | Senão o rollback de um 401 apagaria a tentativa e o limite nunca seria atingido |
+| `X-Forwarded-For` só é lido atrás de um proxy confiável | Fora da Vercel o cabeçalho pode ser forjado para escapar do limite |
 
 ## Qualidade
 
@@ -151,6 +155,8 @@ Os previews estão desativados (`ignoreCommand` em `vercel.json`): a validação
 | `SECRET_KEY` | Chave do JWT; obrigatória, com 32+ caracteres, quando `ENVIRONMENT=production` |
 | `ENVIRONMENT` | `development` ou `production` |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | Validade do token (padrão: 60) |
+| `RATE_LIMIT_ENABLED` | Liga ou desliga o rate limiting (padrão: true) |
+| `TRUST_PROXY_HEADERS` | Lê o IP do `X-Forwarded-For` (já ligado na Vercel) |
 
 ## Roadmap
 
@@ -161,7 +167,7 @@ Os previews estão desativados (`ignoreCommand` em `vercel.json`): a validação
 - [x] **Fase 4:** categorização automática
 - [x] **Fase 5:** relatórios e metas de orçamento
 - [x] **Fase 6:** deploy e documentação final
-- [ ] Rate limiting no login e no cadastro
+- [x] Rate limiting no login, no cadastro e na importação
 - [ ] Frontend em Streamlit consumindo a API
 - [ ] Exportar relatórios em PDF ou Excel
 

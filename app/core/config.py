@@ -34,6 +34,11 @@ class Settings(BaseSettings):
     # quem faz o pool é o PgBouncer do Neon, então o app não mantém conexões abertas.
     vercel: bool = False
 
+    rate_limit_enabled: bool = True
+    # Atrás de um proxy confiável (Vercel), o IP real do cliente vem no X-Forwarded-For.
+    # Fora dele o cabeçalho pode ser forjado, então só é lido quando isto (ou VERCEL) é true.
+    trust_proxy_headers: bool = False
+
     @field_validator("database_url", "database_url_unpooled")
     @classmethod
     def _normalize_url(cls, value: str | None) -> str | None:

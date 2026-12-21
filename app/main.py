@@ -14,13 +14,16 @@ from app.api.routes import (
     users,
 )
 from app.core.config import get_settings
-from app.services.errors import DomainError
+from app.services.errors import DomainError, RateLimitedError
 
 
 async def domain_error_handler(_: Request, exc: Exception) -> JSONResponse:
     if not isinstance(exc, DomainError):  # pragma: no cover - registrado só para DomainError
         raise exc
-    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+    headers = {"Retry-After": str(exc.retry_after)} if isinstance(exc, RateLimitedError) else None
+    return JSONResponse(
+        status_code=exc.status_code, content={"detail": exc.detail}, headers=headers
+    )
 
 
 def create_app() -> FastAPI:

@@ -20,3 +20,11 @@ class InvalidReferenceError(DomainError):
     """O corpo da requisição aponta para um recurso que não existe ou não é do usuário."""
 
     status_code = 422
+
+
+class RateLimitedError(DomainError):
+    status_code = 429
+
+    def __init__(self, retry_after: int) -> None:
+        super().__init__(f"muitas tentativas; tente novamente em {retry_after} s")
+        self.retry_after = retry_after
