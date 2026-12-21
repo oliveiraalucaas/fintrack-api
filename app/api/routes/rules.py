@@ -5,10 +5,11 @@ from app.schemas.category_rule import (
     CategoryRuleCreate,
     CategoryRuleRead,
     CategoryRuleUpdate,
+    RuleSuggestion,
     RuleTestRequest,
     RuleTestResult,
 )
-from app.services import category_rules
+from app.services import category_rules, rule_suggestions
 
 router = APIRouter(prefix="/rules", tags=["rules"])
 
@@ -30,6 +31,17 @@ def create_rule(data: CategoryRuleCreate, db: DbSession, user: CurrentUser) -> C
 def test_rules(data: RuleTestRequest, db: DbSession, user: CurrentUser) -> RuleTestResult:
     """Mostra qual regra (e categoria) seria aplicada a uma descrição, sem gravar nada."""
     return category_rules.preview_match(db, user.id, data)
+
+
+@router.get("/suggestions", response_model=list[RuleSuggestion])
+def suggest_rules(db: DbSession, user: CurrentUser) -> list[RuleSuggestion]:
+    """Sugere regras a partir das suas categorizações manuais.
+
+    Um estabelecimento que você categorizou à mão 2+ vezes na mesma categoria, e que
+    nenhuma regra atual cobre, vira sugestão. Para aceitar, envie `pattern`, `match_type`
+    e `category_id` para `POST /rules` e depois chame `POST /transactions/recategorize`.
+    """
+    return rule_suggestions.suggest_rules(db, user.id)
 
 
 @router.patch("/{rule_id}", response_model=CategoryRuleRead)
