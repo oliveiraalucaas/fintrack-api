@@ -15,7 +15,7 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from api_client import ApiError, FinTrackClient
+from api_client import ApiError, FinTrackClient, api_url
 from formatting import brl, percent
 
 DEMO_EMAIL = "demo@fintrack.dev"
@@ -165,9 +165,16 @@ def google_login_section() -> None:
         st.login()
 
 
+def legal_links() -> str:
+    """Links da política de privacidade e dos termos (páginas servidas pela API)."""
+    return f"[Privacidade]({api_url()}/privacidade) · [Termos de uso]({api_url()}/termos)"
+
+
 def login_page() -> None:
     st.title("FinTrack")
     st.caption("Importe extratos, categorize gastos automaticamente e acompanhe suas metas.")
+    if farewell := st.session_state.pop("farewell", None):
+        st.success(farewell)
     left, right = st.columns(2, gap="large")
     with left:
         st.subheader("Entrar")
@@ -193,6 +200,7 @@ def login_page() -> None:
                     st.error(exc.detail)
                 else:
                     login(new_email, new_password)
+    st.caption(legal_links())
 
 
 # ------------------------------------------------------------------ dados de apoio
@@ -804,6 +812,31 @@ PAGES = {
 }
 
 
+def delete_account_section(user: dict[str, Any]) -> None:
+    with st.expander("Excluir conta"):
+        if user.get("email") == DEMO_EMAIL:
+            st.caption("A conta demo é pública e não pode ser excluída.")
+            return
+        st.warning(
+            "Apaga a sua conta e todos os dados dela (contas, transações, planejamento, "
+            "salário...). Não dá para desfazer."
+        )
+        confirm = st.text_input("Digite EXCLUIR para confirmar", key="delete_confirm")
+        if st.button(
+            "Excluir minha conta",
+            type="primary",
+            width="stretch",
+            disabled=confirm.strip().upper() != "EXCLUIR",
+        ):
+            call(client().delete, "/users/me")
+            via_google = st.session_state.get("via_google")
+            st.session_state.clear()
+            st.session_state["farewell"] = "Sua conta e todos os dados foram excluídos."
+            if via_google:
+                st.logout()  # senão o cookie do Google entraria de novo e criaria outra conta
+            st.rerun()
+
+
 def main() -> None:
     st.markdown(MOBILE_CSS, unsafe_allow_html=True)
     google_session()
@@ -837,7 +870,8 @@ def main() -> None:
             if via_google:
                 st.logout()  # apaga também o cookie do Google, senão entraria de novo
             st.rerun()
-        st.caption("[Documentação da API](https://fintrack-api-psi.vercel.app/docs)")
+        st.caption(f"[Documentação da API]({api_url()}/docs) · {legal_links()}")
+        delete_account_section(user)
     if notice := st.session_state.pop("notice", None):
         st.success(notice)
     page.run()

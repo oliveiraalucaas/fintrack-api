@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     # Client ID do OAuth do Google (o mesmo da interface). Sem ele, POST /auth/google responde 503.
     google_client_id: str | None = None
 
+    # Conta pública de demonstração (recriada a cada deploy): não pode ser excluída pela API.
+    demo_email: str = "demo@fintrack.dev"
+
     rate_limit_enabled: bool = True
     # Atrás de um proxy confiável (Vercel), o IP real do cliente vem no X-Forwarded-For.
     # Fora dele o cabeçalho pode ser forjado, então só é lido quando isto (ou VERCEL) é true.
