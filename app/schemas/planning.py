@@ -13,6 +13,7 @@ from pydantic import (
 
 from app.models.enums import PlannedKind, PlannedStatus
 from app.models.planned_entry import MAX_INSTALLMENTS
+from app.schemas.budget import Month
 from app.schemas.common import Money
 
 PositiveMoney = Annotated[Decimal, Field(gt=0, max_digits=14, decimal_places=2)]
@@ -115,7 +116,10 @@ class PlanningSummary(BaseModel):
 
     month: str
     available_months: list[str]
-    total_income: Money = Field(description="Entradas do mês (valor real, ou o previsto)")
+    salary: Money = Field(description="Salário fixo que vale no mês (já somado nas entradas)")
+    total_income: Money = Field(
+        description="Entradas do mês: salário fixo + entradas lançadas (valor real, ou o previsto)"
+    )
     receivables_total: Money = Field(description="A receber de terceiros no mês, ainda pendente")
     total_with_receivables: Money = Field(description="Renda total: entradas + a receber")
     expenses_total: Money = Field(
@@ -132,3 +136,27 @@ class PlanningSummary(BaseModel):
     receivables: list[PlannedEntryRead]
     receivables_by_person: list[PersonTotal]
     balance_evolution: list[MonthBalance]
+
+
+class SalaryUpdate(BaseModel):
+    """Salva o salário fixo a partir de `effective_from` (padrão: mês atual).
+
+    Vale para esse mês e os seguintes, até o próximo valor salvo; os meses anteriores
+    não mudam. Salvar de novo no mesmo mês substitui o valor. `amount` 0 encerra o salário.
+    """
+
+    amount: Annotated[Decimal, Field(ge=0, max_digits=14, decimal_places=2)]
+    pay_day: int = Field(default=5, ge=1, le=31, description="Dia do pagamento")
+    effective_from: Month | None = Field(default=None, description="AAAA-MM")
+
+
+class SalaryRead(BaseModel):
+    amount: Money
+    pay_day: int
+    effective_from: str = Field(description="AAAA-MM")
+
+
+class SalaryStatus(BaseModel):
+    month: str
+    current: SalaryRead | None = Field(description="Salário que vale no mês (None se não há)")
+    history: list[SalaryRead]

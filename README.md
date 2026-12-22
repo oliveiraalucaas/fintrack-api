@@ -39,6 +39,7 @@ API REST de finanças pessoais em **Python + FastAPI**. Você importa o extrato 
 - **Metas de orçamento**: limite mensal por categoria, com status `ok`, `warning` (a partir de 80%) ou `exceeded`
 - **Planejamento mensal** (`/planning`): contas a pagar, entradas previstas e valores **a receber de outras pessoas**, com valor previsto, valor real e status (pendente/pago)
   - Compras parceladas viram uma linha por parcela, uma por mês (da parcela atual até a última); só a atual leva o valor real e o status informados
+  - **Salário fixo** editável (`PUT /planning/salary`): o valor salvo vale no mês escolhido e nos seguintes, até a próxima mudança; os meses anteriores não mudam (um aumento em março não altera janeiro). Entra sozinho nas entradas de cada mês
   - Resumo do mês: entradas, renda total (entradas + a receber), despesas, saldo atual, previsão de sobra, % da renda comprometida, a receber por pessoa e evolução do saldo
   - Veio de uma planilha Google Sheets + Apps Script que eu usava: mesmas fórmulas, com correções (31/01 + 1 mês cai em 28/02, não em 03/03; o resumo abre no mês atual, não no último mês com parcelas)
 - **Exportação**: relatório do período em **Excel** (resumo, categorias, mensal e todas as transações) ou **PDF** (tabelas e gráfico mensal) em `GET /reports/export`
@@ -135,7 +136,7 @@ tests/                # pytest num Postgres real
 
 ## Qualidade
 
-- **320+ testes** com pytest num **PostgreSQL real** (cada teste roda numa transação desfeita no fim), com **99% de cobertura**
+- **340+ testes** com pytest num **PostgreSQL real** (cada teste roda numa transação desfeita no fim), com **99% de cobertura**
 - Os relatórios são conferidos contra valores calculados à mão
 - **Testes de mutação manuais** em cada fase: cada regra importante foi removida de propósito para confirmar que algum teste falha
 - **mypy strict**, **ruff** (lint e formatação) e pre-commit
@@ -210,6 +211,7 @@ Os previews estão desativados (`ignoreCommand` em `vercel.json`): a validação
 - [x] GIF de demonstração e badge de cobertura gerado pelo CI
 - [x] Login com o Google (API e interface)
 - [x] Planejamento mensal: contas, parcelas e valores a receber (migrado da planilha)
+- [x] Salário fixo com histórico de valores
 
 ## Licença
 

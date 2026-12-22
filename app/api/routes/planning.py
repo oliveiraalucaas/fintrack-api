@@ -11,6 +11,8 @@ from app.schemas.planning import (
     PlannedEntryUpdate,
     PlannedSeriesCreated,
     PlanningSummary,
+    SalaryStatus,
+    SalaryUpdate,
 )
 from app.services import planning
 
@@ -27,6 +29,24 @@ def planning_summary(
     """Resumo do mês: entradas, renda total, despesas, saldo atual, previsão de sobra,
     a receber de terceiros (por pessoa) e a evolução do saldo mês a mês."""
     return planning.summary(db, user.id, month or today.strftime("%Y-%m"))
+
+
+@router.get("/salary", response_model=SalaryStatus)
+def get_salary(
+    db: DbSession,
+    user: CurrentUser,
+    today: Today,
+    month: Annotated[Month | None, Query(description="AAAA-MM; padrão: mês atual")] = None,
+) -> SalaryStatus:
+    """Salário fixo que vale no mês e o histórico de valores."""
+    return planning.salary_status(db, user.id, month or today.strftime("%Y-%m"))
+
+
+@router.put("/salary", response_model=SalaryStatus)
+def set_salary(data: SalaryUpdate, db: DbSession, user: CurrentUser, today: Today) -> SalaryStatus:
+    """Salva o salário fixo a partir de um mês: vale para ele e os seguintes, até o próximo
+    valor salvo. Os meses anteriores não mudam. `amount` 0 encerra o salário."""
+    return planning.set_salary(db, user.id, data, today.strftime("%Y-%m"))
 
 
 @router.get("/entries", response_model=list[PlannedEntryRead])

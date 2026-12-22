@@ -54,7 +54,12 @@ def test_seed_creates_planning_for_current_month(db: Session, client: TestClient
     headers = {"Authorization": f"Bearer {create_access_token(str(user.id))}"}
 
     plan = client.get("/planning/summary", params={"month": "2026-11"}, headers=headers).json()
-    assert plan["total_income"] == "8100.00"
+    assert plan["salary"] == "7200.00"
+    assert plan["total_income"] == "8100.00"  # salário fixo + freela
     assert plan["receivables_total"] == "750.00"
     assert [p["person"] for p in plan["receivables_by_person"]] == ["Carla", "Bruno"]
     assert plan["available_months"][-1] == "2027-07"  # 12ª parcela do notebook
+    future = client.get("/planning/summary", params={"month": "2027-05"}, headers=headers).json()
+    assert future["salary"] == "7200.00"  # o salário fixo segue nos meses seguintes
+    salary = client.get("/planning/salary", headers=headers).json()
+    assert salary["history"][0]["effective_from"] == "2026-06"

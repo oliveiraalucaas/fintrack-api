@@ -499,7 +499,11 @@ def planning_page() -> None:
     data = call(api.get, "/planning/summary", month=month)
 
     row1 = st.columns(3)
-    row1[0].metric("Entradas do mês", brl(data["total_income"]))
+    row1[0].metric(
+        "Entradas do mês",
+        brl(data["total_income"]),
+        help=f"Inclui o salário fixo de {brl(data['salary'])}",
+    )
     row1[1].metric(
         "Renda total",
         brl(data["total_with_receivables"]),
@@ -518,6 +522,8 @@ def planning_page() -> None:
         f"{percent(data['committed_percentage'])} da renda total comprometida · "
         f"{brl(data['expenses_pending'])} em contas ainda pendentes"
     )
+
+    salary_section(month)
 
     st.subheader(f"Despesas do mês ({len(data['expenses'])})")
     if not data["expenses"]:
@@ -578,8 +584,11 @@ def planning_page() -> None:
                 width="stretch",
             )
 
-    # meses futuros só têm as parcelas já lançadas (sem salário): ficariam negativos à toa
-    evolution = [m for m in data["balance_evolution"] if m["month"] <= month]
+    # sem salário fixo, os meses futuros só têm as parcelas lançadas e ficariam negativos à
+    # toa; com ele, a previsão dos próximos meses faz sentido
+    evolution = data["balance_evolution"]
+    if not float(data["salary"]):
+        evolution = [m for m in evolution if m["month"] <= month]
     if evolution:
         st.subheader("Evolução do saldo")
         frame = pd.DataFrame(evolution)
@@ -603,6 +612,49 @@ def planning_page() -> None:
         entry_form()
     with receivable_tab:
         receivable_form()
+
+
+def salary_section(month: str) -> None:
+    status = call(client().get, "/planning/salary", month=month)
+    current = status["current"]
+    title = f"Salário fixo: {brl(current['amount'])}" if current else "Salário fixo: não definido"
+    with st.expander(title, expanded=current is None):
+        if current:
+            st.caption(
+                f"Pago todo dia {current['pay_day']}, valendo desde "
+                f"{month_label(current['effective_from'])}."
+            )
+        with st.form("plan-salary"):
+            c1, c2 = st.columns([2, 1])
+            amount = c1.number_input(
+                "Valor do salário",
+                min_value=0.0,
+                value=float(current["amount"]) if current else None,
+                step=100.0,
+                format="%.2f",
+            )
+            pay_day = c2.number_input(
+                "Dia do pagamento",
+                min_value=1,
+                max_value=31,
+                value=current["pay_day"] if current else 5,
+            )
+            st.caption(
+                f"Vale para {month_label(month)} e os meses seguintes, até você mudar de novo. "
+                "Os meses anteriores não mudam. Para parar, salve R$ 0,00."
+            )
+            if st.form_submit_button(f"Salvar a partir de {month_label(month)}", type="primary"):
+                call(
+                    client().put,
+                    "/planning/salary",
+                    {
+                        "amount": money(amount or 0.0),
+                        "pay_day": int(pay_day),
+                        "effective_from": month,
+                    },
+                )
+                st.toast("Salário salvo")
+                st.rerun()
 
 
 def entry_form() -> None:
