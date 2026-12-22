@@ -66,6 +66,7 @@ def create_app() -> FastAPI:
         legal,
     ):
         app.include_router(module.router)
+    app.include_router(workspaces.invites_router)
     return app
 
 

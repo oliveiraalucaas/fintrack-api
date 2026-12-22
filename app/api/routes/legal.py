@@ -59,6 +59,11 @@ e o nome dos arquivos de
 extrato importados (o arquivo em si não é guardado, só as transações lidas dele), categorias,
 regras de categorização, orçamentos, lançamentos do planejamento (incluindo o nome das pessoas
 que você anota como devedoras) e o salário fixo.</p>
+<p>Em cada <strong>workspace</strong> guardamos quem participa e com que papel (dono, admin,
+editor ou leitor) e quem lançou cada transação, lançamento do planejamento e importação. Ao
+convidar alguém, guardamos o e-mail convidado e o papel do convite até ele ser aceito,
+cancelado ou expirar (7 dias). O link do convite não fica guardado, só uma impressão digital
+(hash) dele.</p>
 
 <h2>Como usamos os dados</h2>
 <ul>
@@ -67,7 +72,11 @@ que você anota como devedoras) e o salário fixo.</p>
 <li>para limitar tentativas de login e evitar abuso (veja abaixo).</li>
 </ul>
 <p>Os dados não são vendidos, não são compartilhados com terceiros para outros fins e não
-são usados para publicidade. Ninguém além de você vê os dados da sua conta no app.</p>
+são usados para publicidade.</p>
+<p>Os dados de um workspace são vistos só por quem participa dele: você e as pessoas que você
+(ou um admin do workspace) convidar. Quem participa vê o nome e o e-mail dos outros membros
+e quem lançou cada item. O seu workspace pessoal fica só com você, a menos que você convide
+alguém para ele.</p>
 <p>O uso das informações recebidas das APIs do Google segue a
 <a href="https://developers.google.com/terms/api-services-user-data-policy">Política de
 dados do usuário dos serviços de API do Google</a>, incluindo os requisitos de uso
@@ -97,7 +106,10 @@ dados reais nela.</p>
 <h2>Exclusão dos dados e seus direitos</h2>
 <p>Você pode excluir a sua conta a qualquer momento em <strong>Excluir conta</strong>, na barra
 lateral do <a href="{APP_URL}">app</a> (ou pela API, em <code>DELETE /users/me</code>).
-Isso apaga na hora a conta e todos os dados dela, sem volta. Cópias de segurança automáticas
+Isso apaga na hora a conta e os workspaces de que você é dono, com todos os dados deles,
+sem volta. Nos workspaces de outras pessoas você sai, e o que você lançou lá continua, sem o
+seu nome. Se você for dono de um workspace com outros membros, transfira a posse ou remova
+os membros antes de excluir a conta. Cópias de segurança automáticas
 do provedor do banco podem guardar os dados por um curto período antes de serem
 descartadas. Para tirar o acesso da FinTrack à sua conta Google, use
 <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</p>
@@ -121,6 +133,8 @@ antes de tomar decisões.</p>
 <li>Uma conta por e-mail. Se entrar com o Google usando o e-mail de uma conta com senha,
 as duas viram uma só, e a partir daí ela entra só pelo Google.</li>
 <li>A conta demo é pública e é recriada a cada nova versão: não coloque dados reais nela.</li>
+<li>Ao convidar alguém para um workspace, você decide o que essa pessoa pode fazer pelo
+papel que dá a ela; quem participa de um workspace vê os dados dele.</li>
 <li>Você pode excluir a sua conta quando quiser, como descrito na
 <a href="/privacidade">política de privacidade</a>.</li>
 </ul>

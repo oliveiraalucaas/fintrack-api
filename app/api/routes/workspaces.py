@@ -1,11 +1,29 @@
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Response, status
 
-from app.api.deps import CurrentUser, DbSession
+from app.api.deps import CurrentUser, DbSession, Now, PathWorkspace, ensure_role
+from app.core.config import get_settings
 from app.models.enums import WorkspaceRole
-from app.schemas.workspace import WorkspaceCreate, WorkspaceRead, WorkspaceUpdate
+from app.schemas.workspace import (
+    InviteCreate,
+    InviteCreated,
+    InvitePreview,
+    InviteRead,
+    InviteToken,
+    MemberRead,
+    MemberUpdate,
+    OwnershipTransfer,
+    WorkspaceCreate,
+    WorkspaceRead,
+    WorkspaceUpdate,
+)
+from app.services import rate_limit as rate_limits
 from app.services import workspaces
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
+invites_router = APIRouter(prefix="/invites", tags=["workspaces"])
+
+ADMIN_ONLY = "só o dono ou um admin pode fazer isso"
+OWNER_ONLY = "só o dono pode fazer isso"
 
 
 @router.get("", response_model=list[WorkspaceRead])
@@ -24,19 +42,103 @@ def create_workspace(data: WorkspaceCreate, db: DbSession, user: CurrentUser) ->
     return workspaces.create_workspace(db, user.id, data.name).to_read()
 
 
-@router.patch(
-    "/{workspace_id}",
-    response_model=WorkspaceRead,
-    responses={403: {"description": "Só dono ou admin renomeia"}, 404: {}},
+@router.patch("/{workspace_id}", response_model=WorkspaceRead)
+def rename_workspace(data: WorkspaceUpdate, db: DbSession, ws: PathWorkspace) -> WorkspaceRead:
+    """Renomeia o workspace (dono ou admin)."""
+    ensure_role(ws, WorkspaceRole.ADMIN, ADMIN_ONLY)
+    return workspaces.rename_workspace(db, ws.membership, data.name).to_read()
+
+
+@router.delete("/{workspace_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_workspace(db: DbSession, ws: PathWorkspace) -> Response:
+    """Exclui o workspace e todos os dados dele, sem volta (só o dono). Quem tinha este
+    workspace como padrão passa a abrir outro."""
+    ensure_role(ws, WorkspaceRole.OWNER, OWNER_ONLY)
+    workspaces.delete_workspace(db, ws.membership)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.put("/{workspace_id}/default", response_model=WorkspaceRead)
+def set_default_workspace(db: DbSession, ws: PathWorkspace) -> WorkspaceRead:
+    """Torna este o seu workspace padrão: o usado quando a requisição não manda
+    `X-Workspace-Id`."""
+    return workspaces.set_default(db, ws.membership).to_read()
+
+
+@router.post("/{workspace_id}/transfer", response_model=WorkspaceRead)
+def transfer_ownership(data: OwnershipTransfer, db: DbSession, ws: PathWorkspace) -> WorkspaceRead:
+    """Passa a posse para outro membro (só o dono). Você continua como admin."""
+    ensure_role(ws, WorkspaceRole.OWNER, OWNER_ONLY)
+    return workspaces.transfer_ownership(db, ws.membership, data.user_id).to_read()
+
+
+@router.get("/{workspace_id}/members", response_model=list[MemberRead])
+def list_members(db: DbSession, ws: PathWorkspace) -> list[MemberRead]:
+    """Quem participa do workspace e com que papel (qualquer membro vê)."""
+    return workspaces.list_members(db, ws.id)
+
+
+@router.patch("/{workspace_id}/members/{user_id}", response_model=MemberRead)
+def change_member_role(
+    user_id: int, data: MemberUpdate, db: DbSession, ws: PathWorkspace
+) -> MemberRead:
+    """Muda o papel de um membro. Você só muda quem está abaixo de você, e só para um
+    papel também abaixo do seu: o dono pode promover a admin; um admin, a editor."""
+    ensure_role(ws, WorkspaceRole.ADMIN, ADMIN_ONLY)
+    return workspaces.change_role(db, ws.membership, user_id, data.role)
+
+
+@router.delete("/{workspace_id}/members/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+def remove_member(user_id: int, db: DbSession, ws: PathWorkspace) -> Response:
+    """Remove um membro (dono ou admin, para quem está abaixo). Com o seu próprio id,
+    você sai do workspace; o dono precisa transferir a posse antes."""
+    workspaces.remove_member(db, ws.membership, user_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/{workspace_id}/invites",
+    response_model=InviteCreated,
+    status_code=status.HTTP_201_CREATED,
+    responses={429: {"description": "Muitos convites; veja o Retry-After"}},
 )
-def rename_workspace(
-    workspace_id: int, data: WorkspaceUpdate, db: DbSession, user: CurrentUser
-) -> WorkspaceRead:
-    membership = workspaces.get_membership(db, user.id, workspace_id)
-    if membership is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="workspace não encontrado")
-    if not workspaces.can(membership.role, WorkspaceRole.ADMIN):
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN, detail="só o dono ou um admin pode renomear o workspace"
-        )
-    return workspaces.rename_workspace(db, membership, data.name).to_read()
+def create_invite(data: InviteCreate, db: DbSession, ws: PathWorkspace, now: Now) -> InviteCreated:
+    """Gera um convite para o e-mail informado (dono ou admin), válido por 7 dias.
+
+    A API não envia e-mail: mande o link para a pessoa (a interface monta o link com o
+    `token`). Só a conta com esse e-mail aceita, uma vez só. Convidar de novo o mesmo
+    e-mail troca o link.
+    """
+    ensure_role(ws, WorkspaceRole.ADMIN, ADMIN_ONLY)
+    if get_settings().rate_limit_enabled:
+        rate_limits.hit(db, rate_limits.INVITE_PER_USER, str(ws.user.id))
+    return workspaces.create_invite(db, ws.membership, data, now)
+
+
+@router.get("/{workspace_id}/invites", response_model=list[InviteRead])
+def list_invites(db: DbSession, ws: PathWorkspace, now: Now) -> list[InviteRead]:
+    """Convites ainda pendentes (dono ou admin)."""
+    ensure_role(ws, WorkspaceRole.ADMIN, ADMIN_ONLY)
+    return workspaces.list_invites(db, ws.id, now)
+
+
+@router.delete("/{workspace_id}/invites/{invite_id}", status_code=status.HTTP_204_NO_CONTENT)
+def revoke_invite(invite_id: int, db: DbSession, ws: PathWorkspace) -> Response:
+    """Cancela um convite: o link para de valer (dono ou admin)."""
+    ensure_role(ws, WorkspaceRole.ADMIN, ADMIN_ONLY)
+    workspaces.revoke_invite(db, ws.id, invite_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# O token vai no corpo, não na URL, para não ficar nos logs de acesso.
+@invites_router.post("/preview", response_model=InvitePreview)
+def preview_invite(data: InviteToken, db: DbSession, user: CurrentUser, now: Now) -> InvitePreview:
+    """Mostra para onde o convite leva, sem aceitar (precisa estar logado com o e-mail
+    convidado)."""
+    return workspaces.preview_invite(db, data.token, user, now)
+
+
+@invites_router.post("/accept", response_model=WorkspaceRead)
+def accept_invite(data: InviteToken, db: DbSession, user: CurrentUser, now: Now) -> WorkspaceRead:
+    """Aceita o convite e entra no workspace com o papel dado nele."""
+    return workspaces.accept_invite(db, data.token, user, now).to_read()

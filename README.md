@@ -26,7 +26,8 @@ API REST de finanças pessoais em **Python + FastAPI**. Você importa o extrato 
   - Cada membro tem um papel: **dono**, **admin**, **editor** ou **leitor** (leitor só consulta; editor para cima lança e edita)
   - O cabeçalho `X-Workspace-Id` escolhe o workspace de cada requisição; sem ele, vale o padrão da pessoa
   - Transações, lançamentos e importações guardam quem lançou, e o salário fixo é de cada membro: a renda do mês soma o de todos
-- **Exclusão de conta** (`DELETE /users/me`): apaga a conta e os workspaces de que ela é dona, com todos os dados em cascata, além do contador de login por e-mail; a conta demo é protegida. [Política de privacidade](https://fintrack-api-psi.vercel.app/privacidade) e [termos de uso](https://fintrack-api-psi.vercel.app/termos) servidos pela própria API
+  - **Convites por link** (`POST /workspaces/{id}/invites`): valem 7 dias, uma vez só e só para o e-mail convidado. Também dá para mudar papéis, remover membros, sair, transferir a posse e excluir o workspace
+- **Exclusão de conta** (`DELETE /users/me`): apaga a conta e os workspaces de que ela é dona, com todos os dados em cascata, além do contador de login por e-mail. Quem é dono de um workspace com outros membros precisa transferir a posse antes (409), e a conta demo é protegida. [Política de privacidade](https://fintrack-api-psi.vercel.app/privacidade) e [termos de uso](https://fintrack-api-psi.vercel.app/termos) servidos pela própria API
 - **Rate limiting**: login (10/min por IP e 30 a cada 15 min por e-mail), cadastro (5/h por IP) e importação (30/h por usuário), com resposta 429 e `Retry-After`
 - **Contas e transações**: CRUD com saldo calculado, filtros (período, conta, categoria, receita/despesa, busca) e paginação
 - **Importação de extratos**:
@@ -142,6 +143,9 @@ tests/                # pytest num Postgres real
 | Papel checado numa dependência do FastAPI (`EditorWorkspace`), e um teste percorre **todas** as rotas de escrita do OpenAPI como leitor | Uma rota nova que esquecer a checagem quebra o CI |
 | Workspace de outra pessoa: 404, não 403 | Quem não é membro nem fica sabendo que o workspace existe |
 | Índices únicos parciais: um dono por workspace e um workspace padrão por pessoa | A regra vale também no banco, mesmo numa corrida entre requisições |
+| Papéis em hierarquia: só se convida, promove ou remove quem fica **abaixo** de você | Um admin não cria outro admin nem tira o dono; a posse só muda por transferência |
+| Convite: token aleatório no link, só o **hash SHA-256** no banco, enviado no corpo do `POST` (não na URL) | Quem lê o banco ou os logs de acesso não consegue usar o convite |
+| Convite preso ao e-mail, de uso único (apagado com `DELETE ... RETURNING`) e com validade de 7 dias | Um link vazado não serve para outra conta, e dois aceites ao mesmo tempo não passam os dois |
 
 ## Qualidade
 
@@ -225,7 +229,7 @@ Os previews estão desativados (`ignoreCommand` em `vercel.json`): a validação
 - [x] Exclusão de conta, política de privacidade e termos de uso
 - [ ] Workspaces compartilhados (ex.: um casal controlando os gastos juntos)
   - [x] Dados por workspace, papéis (dono, admin, editor, leitor) e salário por membro
-  - [ ] Membros e convites por link
+  - [x] Membros e convites por link
   - [ ] Planejamento a dois: renda por pessoa e "lançado por" na interface
   - [ ] Interface: seletor de workspace e página de membros
   - [ ] Regras de exclusão de conta com workspace compartilhado e demo compartilhado

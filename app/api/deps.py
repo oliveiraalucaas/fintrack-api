@@ -86,6 +86,21 @@ def require_role(needed: WorkspaceRole) -> Any:
     return Depends(dependency)
 
 
+def get_path_workspace(workspace_id: int, db: DbSession, user: CurrentUser) -> WorkspaceContext:
+    """Para as rotas /workspaces/{workspace_id}/...: o workspace vem do caminho."""
+    membership = workspaces.get_membership(db, user.id, workspace_id)
+    if membership is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="workspace não encontrado")
+    return WorkspaceContext(user, membership)
+
+
+def ensure_role(context: WorkspaceContext, needed: WorkspaceRole, detail: str) -> None:
+    if not workspaces.can(context.role, needed):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail=detail)
+
+
+PathWorkspace = Annotated[WorkspaceContext, Depends(get_path_workspace)]
+
 # Leitura: qualquer membro. Escrita: editor para cima. Membros e convites: admin para cima.
 CurrentWorkspace = Annotated[WorkspaceContext, Depends(get_workspace)]
 EditorWorkspace = Annotated[WorkspaceContext, require_role(WorkspaceRole.EDITOR)]
@@ -98,6 +113,14 @@ def get_today() -> dt.date:
 
 
 Today = Annotated[dt.date, Depends(get_today)]
+
+
+def get_now() -> dt.datetime:
+    """Instante atual em UTC, usado na validade dos convites (sobrescrito nos testes)."""
+    return dt.datetime.now(dt.UTC)
+
+
+Now = Annotated[dt.datetime, Depends(get_now)]
 
 
 def get_client_ip(request: Request) -> str:

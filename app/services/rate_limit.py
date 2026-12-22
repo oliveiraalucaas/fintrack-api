@@ -29,6 +29,7 @@ LOGIN_PER_ACCOUNT = Limit("login:email", max_hits=30, window_seconds=15 * 60)
 GOOGLE_LOGIN_PER_IP = Limit("login-google:ip", max_hits=10, window_seconds=60)
 REGISTER_PER_IP = Limit("register:ip", max_hits=5, window_seconds=60 * 60)
 IMPORT_PER_USER = Limit("import:user", max_hits=30, window_seconds=60 * 60)
+INVITE_PER_USER = Limit("invite:user", max_hits=30, window_seconds=60 * 60)
 
 
 def hit(db: Session, limit: Limit, identifier: str) -> None:
