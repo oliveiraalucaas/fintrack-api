@@ -439,8 +439,245 @@ def export_page() -> None:
         )
 
 
+# ------------------------------------------------------------------ planejamento
+
+MONTH_NAMES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"]
+STATUS_TEXT = {"pending": "Pendente", "paid": "Pago"}
+
+
+def month_label(month: str) -> str:
+    year, number = month.split("-")
+    return f"{MONTH_NAMES[int(number) - 1]}/{year}"
+
+
+def money(value: float | None) -> str | None:
+    return None if value is None else f"{value:.2f}"
+
+
+def entry_label(entry: dict[str, Any]) -> str:
+    parts = [entry["description"]]
+    if entry.get("person"):
+        parts.append(entry["person"])
+    if entry.get("installment_label"):
+        parts.append(entry["installment_label"])
+    parts.append(brl(entry["actual_amount"] or entry["expected_amount"]))
+    return " · ".join(parts)
+
+
+def entries_frame(entries: list[dict[str, Any]], receivable: bool = False) -> pd.DataFrame:
+    rows = []
+    for e in entries:
+        row = {
+            "Descrição": e["description"],
+            "Pessoa": e.get("person") or "",
+            "Parcela": e.get("installment_label") or "",
+            "Vencimento": dt.date.fromisoformat(e["due_date"]).strftime("%d/%m"),
+        }
+        if receivable:
+            row["Valor"] = brl(e["expected_amount"])
+        else:
+            row["Previsto"] = brl(e["expected_amount"])
+            row["Real"] = brl(e["actual_amount"]) if e["actual_amount"] else ""
+            row["Status"] = STATUS_TEXT[e["status"]]
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def planning_page() -> None:
+    st.header("Planejamento")
+    st.caption(
+        "Contas do mês, parcelas e valores a receber de outras pessoas, "
+        "com valor previsto e valor real."
+    )
+    api = client()
+    current = dt.date.today().strftime("%Y-%m")
+    months = call(api.get, "/planning/summary", month=current)["available_months"]
+    options = sorted(set(months) | {current})
+    month = st.selectbox(
+        "Mês", options, index=options.index(current), format_func=month_label, key="plan-month"
+    )
+    data = call(api.get, "/planning/summary", month=month)
+
+    row1 = st.columns(3)
+    row1[0].metric("Entradas do mês", brl(data["total_income"]))
+    row1[1].metric(
+        "Renda total",
+        brl(data["total_with_receivables"]),
+        help="Entradas + a receber de terceiros",
+    )
+    row1[2].metric("Despesas do mês", brl(data["expenses_total"]))
+    row2 = st.columns(3)
+    row2[0].metric("Saldo atual", brl(data["current_balance"]), help="Entradas - despesas")
+    row2[1].metric(
+        "Previsão de sobra",
+        brl(data["forecast_surplus"]),
+        help="Renda total menos todas as contas previstas",
+    )
+    row2[2].metric("A receber de terceiros", brl(data["receivables_total"]))
+    st.caption(
+        f"{percent(data['committed_percentage'])} da renda total comprometida · "
+        f"{brl(data['expenses_pending'])} em contas ainda pendentes"
+    )
+
+    st.subheader(f"Despesas do mês ({len(data['expenses'])})")
+    if not data["expenses"]:
+        st.info("Nenhuma despesa lançada neste mês.")
+    else:
+        st.dataframe(entries_frame(data["expenses"]), hide_index=True, width="stretch")
+        with st.form("plan-status"):
+            st.markdown("**Alterar status**")
+            by_label = {entry_label(e): e for e in data["expenses"]}
+            chosen = st.selectbox("Lançamento", list(by_label))
+            new_status = st.radio(
+                "Status", ["pending", "paid"], format_func=STATUS_TEXT.get, horizontal=True
+            )
+            actual = st.number_input(
+                "Valor real pago (opcional)", min_value=0.0, value=None, step=0.01, format="%.2f"
+            )
+            if st.form_submit_button("Confirmar"):
+                payload: dict[str, Any] = {"status": new_status}
+                if actual:
+                    payload["actual_amount"] = money(actual)
+                call(client().patch, f"/planning/entries/{by_label[chosen]['id']}", payload)
+                st.toast(f"Status atualizado para {STATUS_TEXT[new_status]}")
+                st.rerun()
+
+    left, right = st.columns([3, 2], gap="large")
+    with left:
+        st.subheader(f"A receber ({len(data['receivables'])})")
+        if not data["receivables"]:
+            st.info("Nenhum valor pendente.")
+        else:
+            st.dataframe(
+                entries_frame(data["receivables"], receivable=True),
+                hide_index=True,
+                width="stretch",
+            )
+            with st.form("plan-received"):
+                by_label = {entry_label(r): r for r in data["receivables"]}
+                chosen = st.selectbox("Valor a receber", list(by_label))
+                if st.form_submit_button("Marcar como recebido"):
+                    call(
+                        client().patch,
+                        f"/planning/entries/{by_label[chosen]['id']}",
+                        {"status": "paid"},
+                    )
+                    st.toast("Marcado como recebido")
+                    st.rerun()
+    with right:
+        st.subheader("Total por pessoa")
+        if not data["receivables_by_person"]:
+            st.info("Nada pendente.")
+        else:
+            st.dataframe(
+                pd.DataFrame(
+                    {"Pessoa": p["person"], "Total": brl(p["total"])}
+                    for p in data["receivables_by_person"]
+                ),
+                hide_index=True,
+                width="stretch",
+            )
+
+    # meses futuros só têm as parcelas já lançadas (sem salário): ficariam negativos à toa
+    evolution = [m for m in data["balance_evolution"] if m["month"] <= month]
+    if evolution:
+        st.subheader("Evolução do saldo")
+        frame = pd.DataFrame(evolution)
+        frame["balance"] = frame["balance"].astype(float)
+        frame["mês"] = frame["month"].map(month_label)
+        chart = (
+            alt.Chart(frame)
+            .mark_bar(cornerRadiusEnd=3)
+            .encode(
+                x=alt.X("mês:N", sort=list(frame["mês"]), title=None),
+                y=alt.Y("balance:Q", title="R$", axis=BRL_AXIS),
+                color=alt.condition(alt.datum.balance >= 0, alt.value(GREEN), alt.value(RED)),
+                tooltip=["mês:N", alt.Tooltip("balance:Q", title="Saldo", format=",.2f")],
+            )
+        )
+        st.altair_chart(chart, width="stretch")
+
+    st.subheader("Adicionar registro")
+    entry_tab, receivable_tab = st.tabs(["Lançamento", "A receber"])
+    with entry_tab:
+        entry_form()
+    with receivable_tab:
+        receivable_form()
+
+
+def entry_form() -> None:
+    with st.form("plan-new-entry", clear_on_submit=True):
+        c1, c2, c3 = st.columns(3)
+        kind = c1.selectbox(
+            "Tipo",
+            ["expense", "income"],
+            format_func={"expense": "Despesa", "income": "Entrada"}.get,
+        )
+        status = c2.selectbox("Status", ["pending", "paid"], format_func=STATUS_TEXT.get)
+        due = c3.date_input("Data", value=dt.date.today(), format="DD/MM/YYYY")
+        description = st.text_input("Descrição", placeholder="Ex: Aluguel, Academia...")
+        person = st.text_input("Pessoa (opcional)", placeholder="Ex: Eu, Ana...")
+        c1, c2, c3, c4 = st.columns(4)
+        current = c1.number_input("Parcela atual", min_value=1, max_value=120, value=1)
+        total = c2.number_input("Total de parcelas", min_value=1, max_value=120, value=1)
+        expected = c3.number_input("Valor previsto", min_value=0.0, value=None, format="%.2f")
+        actual = c4.number_input("Valor real", min_value=0.0, value=None, format="%.2f")
+        if st.form_submit_button("Salvar", type="primary"):
+            created = call(
+                client().post,
+                "/planning/entries",
+                {
+                    "kind": kind,
+                    "status": status,
+                    "due_date": due.isoformat(),
+                    "description": description,
+                    "person": person or None,
+                    "installment_current": int(current),
+                    "installment_total": int(total),
+                    "expected_amount": money(expected) if expected else None,
+                    "actual_amount": money(actual) if actual else None,
+                },
+            )
+            count = len(created["entries"])
+            st.toast("Salvo!" if count == 1 else f"Salvo: {count} parcelas criadas")
+            st.rerun()
+
+
+def receivable_form() -> None:
+    with st.form("plan-new-receivable", clear_on_submit=True):
+        c1, c2 = st.columns(2)
+        due = c1.date_input("Data", value=dt.date.today(), format="DD/MM/YYYY")
+        promised = c2.date_input("Data prevista (opcional)", value=None, format="DD/MM/YYYY")
+        c1, c2 = st.columns(2)
+        person = c1.text_input("Pessoa", placeholder="Ex: Bruno")
+        amount = c2.number_input("Valor da parcela", min_value=0.0, value=None, format="%.2f")
+        description = st.text_input("Descrição", placeholder="Ex: Empréstimo, Freelance...")
+        c1, c2 = st.columns(2)
+        current = c1.number_input("Parcela atual", min_value=1, max_value=120, value=1)
+        total = c2.number_input("Total de parcelas", min_value=1, max_value=120, value=1)
+        if st.form_submit_button("Salvar", type="primary"):
+            created = call(
+                client().post,
+                "/planning/entries",
+                {
+                    "kind": "receivable",
+                    "due_date": due.isoformat(),
+                    "expected_date": promised.isoformat() if promised else None,
+                    "person": person or None,
+                    "description": description or "A receber",
+                    "expected_amount": money(amount) if amount else None,
+                    "installment_current": int(current),
+                    "installment_total": int(total),
+                },
+            )
+            count = len(created["entries"])
+            st.toast("Salvo!" if count == 1 else f"Salvo: {count} parcelas criadas")
+            st.rerun()
+
+
 PAGES = {
     "Painel": dashboard,
+    "Planejamento": planning_page,
     "Transações": transactions_page,
     "Importar extrato": import_page,
     "Regras": rules_page,

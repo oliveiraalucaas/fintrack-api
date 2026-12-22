@@ -7,7 +7,7 @@ from streamlit.testing.v1 import AppTest
 
 from tests.conftest import APP, FakeApi
 
-PAGES = ["Painel", "Transações", "Importar extrato", "Regras", "Exportar"]
+PAGES = ["Painel", "Planejamento", "Transações", "Importar extrato", "Regras", "Exportar"]
 
 
 def run(target: Any) -> AppTest:

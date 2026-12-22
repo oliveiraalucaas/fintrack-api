@@ -91,6 +91,61 @@ ROUTES: dict[tuple[str, str], Any] = {
             "examples": ["PETZ LOJA 12"],
         }
     ],
+    ("GET", "/planning/summary"): {
+        "month": "2026-12",
+        "available_months": ["2026-11", "2026-12", "2027-01"],
+        "total_income": "8100.00",
+        "receivables_total": "750.00",
+        "total_with_receivables": "8850.00",
+        "expenses_total": "3500.00",
+        "expenses_expected": "3516.58",
+        "expenses_pending": "925.30",
+        "current_balance": "4600.00",
+        "forecast_surplus": "5333.42",
+        "committed_percentage": 39.7,
+        "expenses": [
+            {
+                "id": 10,
+                "kind": "expense",
+                "status": "paid",
+                "due_date": "2026-12-05",
+                "description": "Aluguel",
+                "person": None,
+                "installment_label": None,
+                "expected_amount": "1800.00",
+                "actual_amount": "1800.00",
+            },
+            {
+                "id": 11,
+                "kind": "expense",
+                "status": "pending",
+                "due_date": "2026-12-25",
+                "description": "Notebook",
+                "person": "Eu",
+                "installment_label": "4/12",
+                "expected_amount": "416.50",
+                "actual_amount": None,
+            },
+        ],
+        "receivables": [
+            {
+                "id": 20,
+                "kind": "receivable",
+                "status": "pending",
+                "due_date": "2026-12-10",
+                "description": "Empréstimo",
+                "person": "Bruno",
+                "installment_label": "2/4",
+                "expected_amount": "250.00",
+                "actual_amount": None,
+            }
+        ],
+        "receivables_by_person": [{"person": "Bruno", "total": "250.00"}],
+        "balance_evolution": [
+            {"month": "2026-11", "balance": "-120.00"},
+            {"month": "2026-12", "balance": "4600.00"},
+        ],
+    },
     ("GET", "/rules"): [{"pattern": "uber", "match_type": "word", "category_id": 1, "priority": 0}],
 }
 

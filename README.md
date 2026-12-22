@@ -37,13 +37,17 @@ API REST de finanças pessoais em **Python + FastAPI**. Você importa o extrato 
   - **Sugestão de regras**: estabelecimentos que você categorizou à mão 2+ vezes viram regras sugeridas (`GET /rules/suggestions`)
 - **Relatórios com pandas**: resumo do período com taxa de poupança, gastos por categoria, evolução mês a mês e maiores despesas
 - **Metas de orçamento**: limite mensal por categoria, com status `ok`, `warning` (a partir de 80%) ou `exceeded`
+- **Planejamento mensal** (`/planning`): contas a pagar, entradas previstas e valores **a receber de outras pessoas**, com valor previsto, valor real e status (pendente/pago)
+  - Compras parceladas viram uma linha por parcela, uma por mês (da parcela atual até a última); só a atual leva o valor real e o status informados
+  - Resumo do mês: entradas, renda total (entradas + a receber), despesas, saldo atual, previsão de sobra, % da renda comprometida, a receber por pessoa e evolução do saldo
+  - Veio de uma planilha Google Sheets + Apps Script que eu usava: mesmas fórmulas, com correções (31/01 + 1 mês cai em 28/02, não em 03/03; o resumo abre no mês atual, não no último mês com parcelas)
 - **Exportação**: relatório do período em **Excel** (resumo, categorias, mensal e todas as transações) ou **PDF** (tabelas e gráfico mensal) em `GET /reports/export`
 
 ![Relatório de gastos por categoria no Swagger](docs/screenshots/swagger-report-by-category.png)
 
 ## Interface web (Streamlit)
 
-A pasta [`frontend/`](frontend/) tem uma interface em **Streamlit** que consome a API: painel com indicadores, gráficos e metas, lista de transações com filtros, importação de extratos, sugestões de regras e exportação em Excel e PDF. Ela tem botões para entrar com a conta demo ou com o Google e está no ar em **https://lom-fintrack-api.streamlit.app** (Streamlit Community Cloud).
+A pasta [`frontend/`](frontend/) tem uma interface em **Streamlit** que consome a API: painel com indicadores, gráficos e metas, planejamento mensal com contas, parcelas e valores a receber, lista de transações com filtros, importação de extratos, sugestões de regras e exportação em Excel e PDF. Ela tem botões para entrar com a conta demo ou com o Google e está no ar em **https://lom-fintrack-api.streamlit.app** (Streamlit Community Cloud).
 
 ![Demonstração da interface: login demo, painel, transações, regras e exportação](docs/screenshots/demo.gif)
 
@@ -131,7 +135,7 @@ tests/                # pytest num Postgres real
 
 ## Qualidade
 
-- **280+ testes** com pytest num **PostgreSQL real** (cada teste roda numa transação desfeita no fim), com **99% de cobertura**
+- **320+ testes** com pytest num **PostgreSQL real** (cada teste roda numa transação desfeita no fim), com **99% de cobertura**
 - Os relatórios são conferidos contra valores calculados à mão
 - **Testes de mutação manuais** em cada fase: cada regra importante foi removida de propósito para confirmar que algum teste falha
 - **mypy strict**, **ruff** (lint e formatação) e pre-commit
@@ -205,6 +209,7 @@ Os previews estão desativados (`ignoreCommand` em `vercel.json`): a validação
 - [x] Dependabot e CodeQL
 - [x] GIF de demonstração e badge de cobertura gerado pelo CI
 - [x] Login com o Google (API e interface)
+- [x] Planejamento mensal: contas, parcelas e valores a receber (migrado da planilha)
 
 ## Licença
 

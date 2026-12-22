@@ -45,3 +45,16 @@ def test_seed_is_idempotent_and_supports_reset(db: Session) -> None:
     assert "já existe" in seed(db, TODAY)
     assert "criado" in seed(db, TODAY, reset=True)
     assert users.get_by_email(db, DEMO_EMAIL).id != first_id  # type: ignore[union-attr]
+
+
+def test_seed_creates_planning_for_current_month(db: Session, client: TestClient) -> None:
+    seed(db, TODAY)
+    user = users.get_by_email(db, DEMO_EMAIL)
+    assert user is not None
+    headers = {"Authorization": f"Bearer {create_access_token(str(user.id))}"}
+
+    plan = client.get("/planning/summary", params={"month": "2026-11"}, headers=headers).json()
+    assert plan["total_income"] == "8100.00"
+    assert plan["receivables_total"] == "750.00"
+    assert [p["person"] for p in plan["receivables_by_person"]] == ["Carla", "Bruno"]
+    assert plan["available_months"][-1] == "2027-07"  # 12ª parcela do notebook

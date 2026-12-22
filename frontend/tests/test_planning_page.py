@@ -1,0 +1,165 @@
+import datetime as dt
+from collections.abc import Callable
+from typing import Any
+
+from streamlit.testing.v1 import AppTest
+
+from tests.conftest import APP, FakeApi
+from tests.test_app import run
+
+ENTRY = {"id": 99, "status": "paid", "description": "x", "expected_amount": "1.00"}
+
+
+def open_planning(fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]) -> AppTest:
+    app = run(logged_in(AppTest.from_file(APP)))
+    return run(app.sidebar.radio[0].set_value("Planejamento"))
+
+
+def calls(fake_api: FakeApi, method: str, prefix: str) -> list[tuple[str, str, dict[str, Any]]]:
+    return [c for c in fake_api.calls if c[0] == method and c[1].startswith(prefix)]
+
+
+def test_planning_shows_spreadsheet_cards(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    app = open_planning(fake_api, logged_in)
+
+    metrics = {m.label: m.value for m in app.metric}
+    assert metrics == {
+        "Entradas do mês": "R$ 8.100,00",
+        "Renda total": "R$ 8.850,00",
+        "Despesas do mês": "R$ 3.500,00",
+        "Saldo atual": "R$ 4.600,00",
+        "Previsão de sobra": "R$ 5.333,42",
+        "A receber de terceiros": "R$ 750,00",
+    }
+    assert any("39,7% da renda total comprometida" in c.value for c in app.caption)
+    expenses = app.dataframe[0].value
+    assert list(expenses["Parcela"]) == ["", "4/12"]
+    assert list(expenses["Status"]) == ["Pago", "Pendente"]
+    assert list(app.dataframe[1].value["Pessoa"]) == ["Bruno"]
+    assert not app.error
+
+
+def test_month_selector_lists_months_with_data(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    app = open_planning(fake_api, logged_in)
+
+    month = next(s for s in app.selectbox if s.label == "Mês")
+    current = dt.date.today().strftime("%Y-%m")
+    assert {"nov/2026", "dez/2026", "jan/2027"} <= set(month.options)
+    assert month.value == current  # abre no mês atual, não no último com dados
+
+
+def test_mark_expense_as_paid_with_actual_amount(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    fake_api.routes[("PATCH", "/planning/entries/11")] = ENTRY
+    app = open_planning(fake_api, logged_in)
+
+    next(s for s in app.selectbox if s.label == "Lançamento").set_value(
+        "Notebook · Eu · 4/12 · R$ 416,50"
+    )
+    next(r for r in app.radio if r.label == "Status").set_value("paid")
+    next(n for n in app.number_input if n.label.startswith("Valor real pago")).set_value(420.0)
+    run(next(b for b in app.button if b.label == "Confirmar").click())
+
+    [patch] = calls(fake_api, "PATCH", "/planning/entries/")
+    assert patch[1] == "/planning/entries/11"
+    assert patch[2]["json"] == {"status": "paid", "actual_amount": "420.00"}
+
+
+def test_mark_receivable_as_received(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    fake_api.routes[("PATCH", "/planning/entries/20")] = ENTRY
+    app = open_planning(fake_api, logged_in)
+
+    run(next(b for b in app.button if b.label == "Marcar como recebido").click())
+
+    [patch] = calls(fake_api, "PATCH", "/planning/entries/")
+    assert patch[1] == "/planning/entries/20"
+    assert patch[2]["json"] == {"status": "paid"}
+
+
+def test_new_installment_entry(fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]) -> None:
+    fake_api.routes[("POST", "/planning/entries")] = {
+        "series_id": "s",
+        "entries": [ENTRY, ENTRY, ENTRY],
+    }
+    app = open_planning(fake_api, logged_in)
+
+    next(t for t in app.text_input if t.label == "Descrição").set_value("Geladeira")
+    totals = [n for n in app.number_input if n.label == "Total de parcelas"]
+    totals[0].set_value(3)
+    next(n for n in app.number_input if n.label == "Valor previsto").set_value(350.0)
+    run(next(b for b in app.button if b.label == "Salvar").click())
+
+    [post] = calls(fake_api, "POST", "/planning/entries")
+    body = post[2]["json"]
+    assert body["kind"] == "expense"
+    assert body["description"] == "Geladeira"
+    assert body["installment_current"] == 1
+    assert body["installment_total"] == 3
+    assert body["expected_amount"] == "350.00"
+    assert body["actual_amount"] is None
+    assert body["person"] is None
+
+
+def test_new_receivable(fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]) -> None:
+    fake_api.routes[("POST", "/planning/entries")] = {"series_id": None, "entries": [ENTRY]}
+    app = open_planning(fake_api, logged_in)
+
+    next(t for t in app.text_input if t.label == "Pessoa").set_value("Carla")
+    next(n for n in app.number_input if n.label == "Valor da parcela").set_value(380.0)
+    run([b for b in app.button if b.label == "Salvar"][1].click())
+
+    [post] = calls(fake_api, "POST", "/planning/entries")
+    body = post[2]["json"]
+    assert body["kind"] == "receivable"
+    assert body["person"] == "Carla"
+    assert body["expected_amount"] == "380.00"
+    assert body["description"] == "A receber"
+
+
+def test_api_validation_error_is_shown(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    import httpx
+
+    fake_api.routes[("POST", "/planning/entries")] = httpx.Response(
+        422, json={"detail": [{"msg": "Value error, informe o valor previsto ou o valor real"}]}
+    )
+    app = open_planning(fake_api, logged_in)
+
+    run(next(b for b in app.button if b.label == "Salvar").click())
+
+    assert "informe o valor previsto" in app.error[0].value
+
+
+def test_empty_month(fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]) -> None:
+    empty = dict(fake_api.routes[("GET", "/planning/summary")])
+    empty.update(expenses=[], receivables=[], receivables_by_person=[], balance_evolution=[])
+    fake_api.routes[("GET", "/planning/summary")] = empty
+    app = open_planning(fake_api, logged_in)
+
+    infos = [i.value for i in app.info]
+    assert "Nenhuma despesa lançada neste mês." in infos
+    assert "Nenhum valor pendente." in infos
+
+
+def test_balance_chart_stops_at_selected_month(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    summary = dict(fake_api.routes[("GET", "/planning/summary")])
+    summary["balance_evolution"] = [
+        *summary["balance_evolution"],
+        {"month": "2099-01", "balance": "-500.00"},
+    ]
+    fake_api.routes[("GET", "/planning/summary")] = summary
+    app = open_planning(fake_api, logged_in)
+
+    [chart] = app.get("vega_lite_chart")
+    months = set(chart.proto.datasets[0].data.data.columns) if False else None  # noqa: F841
+    assert "2099" not in str(chart.proto)

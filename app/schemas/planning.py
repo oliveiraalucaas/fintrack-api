@@ -1,0 +1,134 @@
+import datetime as dt
+from decimal import Decimal
+from typing import Annotated, Self
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    computed_field,
+    model_validator,
+)
+
+from app.models.enums import PlannedKind, PlannedStatus
+from app.models.planned_entry import MAX_INSTALLMENTS
+from app.schemas.common import Money
+
+PositiveMoney = Annotated[Decimal, Field(gt=0, max_digits=14, decimal_places=2)]
+Text255 = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+Person = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+
+
+class PlannedEntryCreate(BaseModel):
+    """Um lançamento; com parcelas, cria uma linha por parcela, uma por mês."""
+
+    kind: PlannedKind
+    due_date: dt.date = Field(
+        description="Data da parcela atual; as seguintes caem nos meses seguintes"
+    )
+    description: Text255
+    person: Person | None = Field(default=None, description="Obrigatório em `receivable`")
+    category_id: int | None = None
+    expected_amount: PositiveMoney | None = Field(
+        default=None, description="Valor previsto de cada parcela"
+    )
+    actual_amount: PositiveMoney | None = Field(
+        default=None, description="Valor real, só da parcela atual"
+    )
+    status: PlannedStatus = PlannedStatus.PENDING
+    installment_current: int = Field(default=1, ge=1, le=MAX_INSTALLMENTS)
+    installment_total: int = Field(default=1, ge=1, le=MAX_INSTALLMENTS)
+    expected_date: dt.date | None = Field(
+        default=None, description="Data prometida pela pessoa (a receber)"
+    )
+    notes: str | None = Field(default=None, max_length=2000)
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        if self.installment_current > self.installment_total:
+            raise ValueError("a parcela atual não pode ser maior que o total de parcelas")
+        if self.expected_amount is None and self.actual_amount is None:
+            raise ValueError("informe o valor previsto ou o valor real")
+        if self.kind == PlannedKind.RECEIVABLE and not self.person:
+            raise ValueError("valores a receber precisam da pessoa que vai pagar")
+        return self
+
+
+class PlannedEntryUpdate(BaseModel):
+    """Campos omitidos não mudam. Como na planilha, marcar como pago pode trazer o valor real."""
+
+    status: PlannedStatus | None = None
+    actual_amount: PositiveMoney | None = None
+    expected_amount: PositiveMoney | None = None
+    due_date: dt.date | None = None
+    description: Text255 | None = None
+    person: Person | None = None
+    category_id: int | None = None
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+class PlannedEntryRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    kind: PlannedKind
+    status: PlannedStatus
+    due_date: dt.date
+    expected_date: dt.date | None
+    description: str
+    person: str | None
+    category_id: int | None
+    expected_amount: Money
+    actual_amount: Money | None
+    series_id: str | None
+    installment_number: int
+    installment_total: int
+    notes: str | None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def installment_label(self) -> str | None:
+        """'3/10' quando é parcelado; vazio quando é à vista."""
+        if self.installment_total <= 1:
+            return None
+        return f"{self.installment_number}/{self.installment_total}"
+
+
+class PlannedSeriesCreated(BaseModel):
+    series_id: str | None
+    entries: list[PlannedEntryRead]
+
+
+class PersonTotal(BaseModel):
+    person: str
+    total: Money
+
+
+class MonthBalance(BaseModel):
+    month: str
+    balance: Money
+
+
+class PlanningSummary(BaseModel):
+    """Resumo do mês, com as mesmas contas do Dashboard Financeiro da planilha."""
+
+    month: str
+    available_months: list[str]
+    total_income: Money = Field(description="Entradas do mês (valor real, ou o previsto)")
+    receivables_total: Money = Field(description="A receber de terceiros no mês, ainda pendente")
+    total_with_receivables: Money = Field(description="Renda total: entradas + a receber")
+    expenses_total: Money = Field(
+        description="Despesas do mês: valor real, ou o previsto quando ainda não há real"
+    )
+    expenses_expected: Money = Field(description="Soma dos valores previstos das despesas")
+    expenses_pending: Money = Field(description="Despesas ainda não pagas")
+    current_balance: Money = Field(description="Saldo atual: entradas - despesas")
+    forecast_surplus: Money = Field(
+        description="Previsão de sobra: renda total - despesas previstas"
+    )
+    committed_percentage: float = Field(description="Despesas previstas / renda total, em %")
+    expenses: list[PlannedEntryRead] = Field(description="Despesas do mês, da maior para a menor")
+    receivables: list[PlannedEntryRead]
+    receivables_by_person: list[PersonTotal]
+    balance_evolution: list[MonthBalance]
