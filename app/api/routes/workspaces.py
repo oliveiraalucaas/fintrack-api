@@ -25,17 +25,17 @@ invites_router = APIRouter(prefix="/invites", tags=["workspaces"])
 
 ADMIN_ONLY = "só o dono ou um admin pode fazer isso"
 OWNER_ONLY = "só o dono pode fazer isso"
+DEMO_INVITES = "a conta demo é pública e não participa de convites"
+DEMO_WORKSPACES = "a conta demo é pública e não cria, altera nem sai de workspaces"
 
 
-def ensure_not_demo(user: User) -> None:
-    """A conta demo é pública: se convidasse ou aceitasse convites, qualquer pessoa
-    poderia ver os dados de quem entrasse no workspace dela (ou dos workspaces em que ela
-    entrasse)."""
+def ensure_not_demo(user: User, detail: str = DEMO_INVITES) -> None:
+    """A conta demo é pública: o que ela faz, todo visitante vê. Ela não participa de
+    convites (quem entrasse no workspace dela teria os dados expostos, e vice-versa) e não
+    mexe na estrutura dos workspaces (um visitante poderia excluir ou renomear o demo, ou
+    tirá-lo do workspace compartilhado, para todos os outros)."""
     if user.email == get_settings().demo_email:
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            detail="a conta demo é pública e não participa de convites",
-        )
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail=detail)
 
 
 @router.get("", response_model=list[WorkspaceRead])
@@ -51,12 +51,14 @@ def list_workspaces(db: DbSession, user: CurrentUser) -> list[WorkspaceRead]:
 def create_workspace(data: WorkspaceCreate, db: DbSession, user: CurrentUser) -> WorkspaceRead:
     """Cria um workspace novo (ex.: "Casa"), com você como dono e as categorias e regras
     padrão. Os dados dele ficam separados dos outros workspaces."""
+    ensure_not_demo(user, DEMO_WORKSPACES)
     return workspaces.create_workspace(db, user.id, data.name).to_read()
 
 
 @router.patch("/{workspace_id}", response_model=WorkspaceRead)
 def rename_workspace(data: WorkspaceUpdate, db: DbSession, ws: PathWorkspace) -> WorkspaceRead:
     """Renomeia o workspace (dono ou admin)."""
+    ensure_not_demo(ws.user, DEMO_WORKSPACES)
     ensure_role(ws, WorkspaceRole.ADMIN, ADMIN_ONLY)
     return workspaces.rename_workspace(db, ws.membership, data.name).to_read()
 
@@ -66,6 +68,7 @@ def delete_workspace(db: DbSession, ws: PathWorkspace) -> Response:
     """Exclui o workspace e todos os dados dele, sem volta (só o dono). Quem tinha este
     workspace como padrão passa a abrir outro, e quem fica sem nenhum (inclusive o dono,
     se era o único dele) ganha um workspace "Pessoal" novo, vazio."""
+    ensure_not_demo(ws.user, DEMO_WORKSPACES)
     ensure_role(ws, WorkspaceRole.OWNER, OWNER_ONLY)
     workspaces.delete_workspace(db, ws.membership)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -75,12 +78,14 @@ def delete_workspace(db: DbSession, ws: PathWorkspace) -> Response:
 def set_default_workspace(db: DbSession, ws: PathWorkspace) -> WorkspaceRead:
     """Torna este o seu workspace padrão: o usado quando a requisição não manda
     `X-Workspace-Id`."""
+    ensure_not_demo(ws.user, DEMO_WORKSPACES)
     return workspaces.set_default(db, ws.membership).to_read()
 
 
 @router.post("/{workspace_id}/transfer", response_model=WorkspaceRead)
 def transfer_ownership(data: OwnershipTransfer, db: DbSession, ws: PathWorkspace) -> WorkspaceRead:
     """Passa a posse para outro membro (só o dono). Você continua como admin."""
+    ensure_not_demo(ws.user, DEMO_WORKSPACES)
     ensure_role(ws, WorkspaceRole.OWNER, OWNER_ONLY)
     return workspaces.transfer_ownership(db, ws.membership, data.user_id).to_read()
 
@@ -97,6 +102,7 @@ def change_member_role(
 ) -> MemberRead:
     """Muda o papel de um membro. Você só muda quem está abaixo de você, e só para um
     papel também abaixo do seu: o dono pode promover a admin; um admin, a editor."""
+    ensure_not_demo(ws.user, DEMO_WORKSPACES)
     ensure_role(ws, WorkspaceRole.ADMIN, ADMIN_ONLY)
     return workspaces.change_role(db, ws.membership, user_id, data.role)
 
@@ -106,6 +112,7 @@ def remove_member(user_id: int, db: DbSession, ws: PathWorkspace) -> Response:
     """Remove um membro (dono ou admin, para quem está abaixo). Com o seu próprio id,
     você sai do workspace; o dono precisa transferir a posse antes. Quem fica sem nenhum
     workspace ganha um "Pessoal" novo, vazio."""
+    ensure_not_demo(ws.user, DEMO_WORKSPACES)
     workspaces.remove_member(db, ws.membership, user_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -123,8 +130,8 @@ def create_invite(data: InviteCreate, db: DbSession, ws: PathWorkspace, now: Now
     `token`). Só a conta com esse e-mail aceita, uma vez só. Convidar de novo o mesmo
     e-mail troca o link.
     """
-    ensure_role(ws, WorkspaceRole.ADMIN, ADMIN_ONLY)
     ensure_not_demo(ws.user)
+    ensure_role(ws, WorkspaceRole.ADMIN, ADMIN_ONLY)
     if get_settings().rate_limit_enabled:
         rate_limits.hit(db, rate_limits.INVITE_PER_USER, str(ws.user.id))
     return workspaces.create_invite(db, ws.membership, data, now)
@@ -140,6 +147,7 @@ def list_invites(db: DbSession, ws: PathWorkspace, now: Now) -> list[InviteRead]
 @router.delete("/{workspace_id}/invites/{invite_id}", status_code=status.HTTP_204_NO_CONTENT)
 def revoke_invite(invite_id: int, db: DbSession, ws: PathWorkspace) -> Response:
     """Cancela um convite: o link para de valer (dono ou admin)."""
+    ensure_not_demo(ws.user)
     ensure_role(ws, WorkspaceRole.ADMIN, ADMIN_ONLY)
     workspaces.revoke_invite(db, ws.id, invite_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

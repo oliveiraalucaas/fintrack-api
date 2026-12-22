@@ -25,6 +25,15 @@ CASA = {
 }
 
 
+BIA = {"id": 1, "email": "bia@example.com", "full_name": "Bia Rocha"}
+
+
+def as_member(app: AppTest) -> AppTest:
+    """Uma conta comum: a conta demo, pública, não gerencia membros nem workspaces."""
+    app.session_state["user"] = BIA
+    return app
+
+
 def workspace_header(fake_api: FakeApi, path: str) -> str | None:
     """X-Workspace-Id da última chamada à rota."""
     call = [c for c in fake_api.calls if c[1] == path][-1]
@@ -92,8 +101,8 @@ def members_routes(fake_api: FakeApi, role: str) -> None:
         },
         {
             "user_id": 1,
-            "full_name": "Usuária Demo",
-            "email": "demo@fintrack.dev",
+            "full_name": "Bia Rocha",
+            "email": "bia@example.com",
             "role": role,
             "joined_at": "2026-12-02T10:00:00Z",
         },
@@ -116,15 +125,15 @@ def test_admin_invites_and_gets_a_link(
         "id": 5,
         "email": "bruno@example.com",
         "role": "editor",
-        "invited_by_name": "Usuária Demo",
+        "invited_by_name": "Bia Rocha",
         "expires_at": "2026-12-29T10:00:00Z",
         "created_at": "2026-12-22T10:00:00Z",
         "token": "tok-123",
     }
-    app = open_page(run(logged_in(AppTest.from_file(APP))), "Membros")
+    app = open_page(run(as_member(logged_in(AppTest.from_file(APP)))), "Membros")
     assert [r for r in app.dataframe[0].value["Nome"]] == [
         "Ana Souza",
-        "Usuária Demo",
+        "Bia Rocha",
         "Carla Dias",
     ]
     role_box = next(s for s in app.selectbox if s.label == "Papel")
@@ -147,7 +156,7 @@ def test_editor_has_no_admin_tools_but_can_leave(
     members_routes(fake_api, "editor")
     fake_api.routes[("DELETE", "/workspaces/2/members/1")] = httpx.Response(204)
     fake_api.routes[("GET", "/workspaces")] = [{**CASA, "is_default": True}, PESSOAL]
-    app = open_page(run(logged_in(AppTest.from_file(APP))), "Membros")
+    app = open_page(run(as_member(logged_in(AppTest.from_file(APP)))), "Membros")
 
     assert not [t for t in app.text_input if t.label == "E-mail da pessoa"]
     assert not [s for s in app.selectbox if s.label == "Membro"]
@@ -164,11 +173,11 @@ def test_invite_link_is_accepted_after_login(
         "workspace_name": "Casa",
         "role": "editor",
         "invited_by_name": "Ana Souza",
-        "email": "demo@fintrack.dev",
+        "email": "bia@example.com",
         "expires_at": "2026-12-29T10:00:00Z",
     }
     fake_api.routes[("POST", "/invites/accept")] = CASA
-    app = logged_in(AppTest.from_file(APP))
+    app = as_member(logged_in(AppTest.from_file(APP)))
     app.query_params["convite"] = "tok-abc"
     run(app)
     assert any("Ana Souza" in m.value and "Casa" in m.value for m in app.markdown)
@@ -252,3 +261,46 @@ def test_changing_page_reloads_roles(
     open_page(app, "Planejamento")
 
     assert any("leitor" in i.value for i in app.info)
+
+
+# --- conta demo ------------------------------------------------------------------------
+
+
+def test_demo_sees_members_but_cannot_manage(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    members_routes(fake_api, "owner")  # nem como dona a demo gerencia
+    fake_api.routes[("GET", "/workspaces/2/members")][1]["email"] = "demo@fintrack.dev"
+    app = open_page(run(logged_in(AppTest.from_file(APP))), "Membros")
+
+    assert len(app.dataframe[0].value) == 3  # vê quem participa
+    assert any("conta demo é pública" in i.value for i in app.info)
+    labels = {b.label for b in app.button}
+    assert not labels & {"Gerar link do convite", "Mudar papel", "Renomear", "Criar workspace"}
+    assert not labels & {"Sair deste workspace", "Excluir workspace", "Passar a posse"}
+    assert not labels & {"Abrir este workspace ao entrar"}
+
+
+def test_demo_login_points_to_the_shared_workspace(fake_api: FakeApi) -> None:
+    fake_api.routes[("GET", "/workspaces")] = [PESSOAL, CASA]
+    app = run(AppTest.from_file(APP))
+
+    run(next(b for b in app.button if b.label == "Entrar com a conta demo").click())
+
+    tips = [i.value for i in app.info if "também participa do workspace" in i.value]
+    assert tips
+    assert "**Casa**" in tips[0]
+    run(app)  # a dica aparece uma vez só
+    assert not [i for i in app.info if "também participa do workspace" in i.value]
+
+
+def test_no_demo_tip_for_other_accounts(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    fake_api.routes[("GET", "/workspaces")] = [PESSOAL, CASA]
+    app = as_member(logged_in(AppTest.from_file(APP)))
+    app.session_state["demo_tip"] = True  # sobrou de um login demo que falhou
+
+    run(app)
+
+    assert not [i for i in app.info if "também participa do workspace" in i.value]
