@@ -19,11 +19,12 @@ from decimal import Decimal
 from sqlalchemy.orm import Session
 
 from app.db.session import SessionLocal
-from app.models.enums import AccountType
+from app.models.enums import AccountType, PlannedKind, PlannedStatus
 from app.schemas.account import AccountCreate
 from app.schemas.budget import BudgetCreate
+from app.schemas.planning import PlannedEntryCreate
 from app.schemas.user import UserCreate
-from app.services import accounts, budgets, imports, users
+from app.services import accounts, budgets, imports, planning, users
 from app.services.categories import list_categories
 
 DEMO_EMAIL = os.getenv("DEMO_EMAIL", "demo@fintrack.dev")
@@ -134,7 +135,75 @@ def seed(db: Session, today: dt.date, reset: bool = False) -> str:
         budgets.create_budget(
             db, user.id, BudgetCreate(category_id=category_ids[name], monthly_limit=Decimal(limit))
         )
+    seed_planning(db, user.id, today, category_ids)
     return f"usuário demo criado: {DEMO_EMAIL}"
+
+
+def seed_planning(db: Session, user_id: int, today: dt.date, category_ids: dict[str, int]) -> None:
+    """Planejamento do mês atual: contas, parcelas e valores a receber (nomes fictícios)."""
+    month = today.replace(day=1)
+
+    def add(kind: PlannedKind, day: int, description: str, amount: str, **extra: object) -> None:
+        planning.create_series(
+            db,
+            user_id,
+            PlannedEntryCreate.model_validate(
+                {
+                    "kind": kind,
+                    "due_date": month.replace(day=day),
+                    "description": description,
+                    "expected_amount": Decimal(amount),
+                    **extra,
+                }
+            ),
+        )
+
+    paid = PlannedStatus.PAID
+    add(PlannedKind.INCOME, 5, "Salário", "7200.00", status=paid, actual_amount=Decimal("7200"))
+    add(PlannedKind.INCOME, 20, "Freela de design", "900.00")
+    moradia, contas = category_ids["Moradia"], category_ids["Contas"]
+    add(PlannedKind.EXPENSE, 5, "Aluguel", "1800.00", status=paid, category_id=moradia)
+    add(PlannedKind.EXPENSE, 10, "Condomínio", "450.00", status=paid, category_id=moradia)
+    add(
+        PlannedKind.EXPENSE,
+        12,
+        "Energia",
+        "180.00",
+        actual_amount=Decimal("163.42"),
+        status=paid,
+        category_id=contas,
+    )
+    add(PlannedKind.EXPENSE, 15, "Internet", "119.90", category_id=contas)
+    add(PlannedKind.EXPENSE, 18, "Academia", "99.90", person="Eu")
+    add(
+        PlannedKind.EXPENSE,
+        25,
+        "Notebook (cartão)",
+        "416.50",
+        installment_current=4,
+        installment_total=12,
+        category_id=category_ids["Compras"],
+    )
+    add(
+        PlannedKind.EXPENSE,
+        25,
+        "Curso de inglês",
+        "289.00",
+        installment_current=2,
+        installment_total=6,
+        person="Ana",
+    )
+    add(
+        PlannedKind.RECEIVABLE,
+        10,
+        "Empréstimo",
+        "250.00",
+        person="Bruno",
+        installment_current=2,
+        installment_total=4,
+    )
+    add(PlannedKind.RECEIVABLE, 15, "Parte da viagem", "380.00", person="Carla")
+    add(PlannedKind.RECEIVABLE, 28, "Ingresso do show", "120.00", person="Bruno")
 
 
 def main() -> None:  # pragma: no cover - ponto de entrada de linha de comando

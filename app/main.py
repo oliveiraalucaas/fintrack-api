@@ -8,6 +8,7 @@ from app.api.routes import (
     categories,
     health,
     imports,
+    planning,
     reports,
     rules,
     transactions,
@@ -55,6 +56,7 @@ def create_app() -> FastAPI:
         imports,
         reports,
         budgets,
+        planning,
     ):
         app.include_router(module.router)
     return app

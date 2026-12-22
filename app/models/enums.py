@@ -24,3 +24,14 @@ class MatchType(StrEnum):
 class CategorizedBy(StrEnum):
     MANUAL = "manual"
     RULE = "rule"
+
+
+class PlannedKind(StrEnum):
+    EXPENSE = "expense"  # conta a pagar
+    INCOME = "income"  # entrada prevista (salário, freela...)
+    RECEIVABLE = "receivable"  # dinheiro que outra pessoa deve a você
+
+
+class PlannedStatus(StrEnum):
+    PENDING = "pending"
+    PAID = "paid"  # pago (despesa) ou recebido (entrada / a receber)

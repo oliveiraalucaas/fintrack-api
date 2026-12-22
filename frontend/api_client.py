@@ -85,6 +85,9 @@ class FinTrackClient:
         response = self._request("POST", path, json=json)
         return response.json() if response.content else None
 
+    def patch(self, path: str, json: Any = None) -> Any:
+        return self._request("PATCH", path, json=json).json()
+
     def delete(self, path: str) -> Any:
         response = self._request("DELETE", path)
         return response.json() if response.content else None

@@ -2,6 +2,7 @@ from app.models.account import Account
 from app.models.budget import Budget
 from app.models.category import Category
 from app.models.category_rule import CategoryRule
+from app.models.planned_entry import PlannedEntry
 from app.models.rate_limit import RateLimitBucket
 from app.models.statement_import import StatementImport
 from app.models.transaction import Transaction
@@ -12,6 +13,7 @@ __all__ = [
     "Budget",
     "Category",
     "CategoryRule",
+    "PlannedEntry",
     "RateLimitBucket",
     "StatementImport",
     "Transaction",
