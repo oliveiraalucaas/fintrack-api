@@ -5,6 +5,7 @@ A URL da API vem de FINTRACK_API_URL (padrão: a API de produção).
 """
 
 import datetime as dt
+import importlib
 import os
 import sys
 from pathlib import Path
@@ -16,8 +17,17 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from api_client import ApiError, FinTrackClient, api_url
-from formatting import brl, percent
+import api_client
+import formatting
+
+# O Streamlit Cloud troca o app.py a cada deploy sem reiniciar o processo, e os módulos
+# locais já importados ficariam na versão antiga (o app novo chamando o cliente velho).
+# Recarregá-los a cada execução custa pouco e mantém os arquivos em sincronia.
+importlib.reload(api_client)
+importlib.reload(formatting)
+
+from api_client import ApiError, FinTrackClient, api_url  # noqa: E402
+from formatting import brl, percent  # noqa: E402
 
 DEMO_EMAIL = "demo@fintrack.dev"
 DEMO_PASSWORD = "demo1234"  # noqa: S105 - conta pública de demonstração

@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from typing import Any
 
+import api_client
 import httpx
 import pytest
 from streamlit.testing.v1 import AppTest
@@ -36,6 +37,25 @@ def run(target: Any) -> AppTest:
     exceptions = app.get("exception")
     assert not exceptions, [e.value for e in exceptions]
     return app
+
+
+def test_new_app_with_stale_client_in_memory(
+    fake_api: FakeApi,
+    logged_in: Callable[[AppTest], AppTest],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Um deploy no Streamlit Cloud troca o app.py sem reiniciar o processo: o
+    api_client antigo que ficou em memória não pode quebrar o app novo."""
+
+    class StaleClient:  # o cliente de antes dos workspaces, sem workspace_id
+        def __init__(self, token: str | None = None, base_url: str | None = None) -> None:
+            raise AssertionError("o app usou o cliente antigo")
+
+    monkeypatch.setattr(api_client, "FinTrackClient", StaleClient)
+
+    run(logged_in(AppTest.from_file(APP)))
+
+    assert ("GET", "/accounts") in [(method, path) for method, path, _ in fake_api.calls]
 
 
 def test_login_page_and_demo_login(fake_api: FakeApi) -> None:
