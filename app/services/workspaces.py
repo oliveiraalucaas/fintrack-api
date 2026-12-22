@@ -148,10 +148,11 @@ def set_default(db: Session, membership: Membership) -> Membership:
     return membership
 
 
-def _ensure_default(db: Session, user_id: int) -> None:
+def ensure_default(db: Session, user_id: int) -> None:
     """Depois de sair de um workspace (ou de ele ser excluído), escolhe outro padrão:
     o mais antigo de que a pessoa é dona ou, se não houver, o mais antigo em que ela
-    participa."""
+    participa. Quem fica sem nenhum ganha um "Pessoal" novo, vazio: toda conta sempre
+    tem um workspace."""
     if get_membership(db, user_id, None) is not None:
         return
     candidate = db.scalars(
@@ -164,13 +165,16 @@ def _ensure_default(db: Session, user_id: int) -> None:
         )
         .limit(1)
     ).first()
-    if candidate is not None:
+    if candidate is None:
+        add_workspace(db, user_id, PERSONAL_NAME, default=True)
+    else:
         candidate.is_default = True
-        db.flush()
+    db.flush()
 
 
 def delete_workspace(db: Session, membership: Membership) -> None:
-    """Exclui o workspace e tudo dele. Quem tinha ele como padrão ganha outro."""
+    """Exclui o workspace e tudo dele. Quem tinha ele como padrão ganha outro (um
+    "Pessoal" novo, se ficar sem nenhum)."""
     workspace_id = membership.workspace.id
     member_ids = list(
         db.scalars(
@@ -181,7 +185,7 @@ def delete_workspace(db: Session, membership: Membership) -> None:
     db.flush()
     db.expire_all()
     for user_id in member_ids:
-        _ensure_default(db, user_id)
+        ensure_default(db, user_id)
     db.commit()
 
 
@@ -260,7 +264,7 @@ def remove_member(db: Session, actor: Membership, user_id: int) -> None:
         )
     )
     db.flush()
-    _ensure_default(db, user_id)
+    ensure_default(db, user_id)
     db.commit()
 
 
@@ -414,7 +418,7 @@ def accept_invite(db: Session, token: str, user: User, now: datetime) -> Members
     member = WorkspaceMember(workspace_id=workspace_id, user_id=user.id, role=role)
     db.add(member)
     db.flush()
-    _ensure_default(db, user.id)
+    ensure_default(db, user.id)
     db.commit()
     db.refresh(member)
     return Membership(db.get_one(Workspace, workspace_id), member)

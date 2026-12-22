@@ -159,6 +159,18 @@ def delete_user(db: Session, user: User, *, force: bool = False) -> None:
     owned = select(WorkspaceMember.workspace_id).where(
         WorkspaceMember.user_id == user.id, WorkspaceMember.role == WorkspaceRole.OWNER
     )
+    # só com `force` sobra alguém nesses workspaces; essa pessoa não fica sem nenhum
+    left_behind = list(
+        db.scalars(
+            select(WorkspaceMember.user_id)
+            .where(WorkspaceMember.workspace_id.in_(owned), WorkspaceMember.user_id != user.id)
+            .distinct()
+        )
+    )
     db.execute(delete(Workspace).where(Workspace.id.in_(owned)))
     db.delete(user)
+    db.flush()
+    db.expire_all()
+    for user_id in left_behind:
+        workspaces.ensure_default(db, user_id)
     db.commit()

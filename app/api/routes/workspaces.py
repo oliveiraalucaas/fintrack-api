@@ -64,7 +64,8 @@ def rename_workspace(data: WorkspaceUpdate, db: DbSession, ws: PathWorkspace) ->
 @router.delete("/{workspace_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_workspace(db: DbSession, ws: PathWorkspace) -> Response:
     """Exclui o workspace e todos os dados dele, sem volta (só o dono). Quem tinha este
-    workspace como padrão passa a abrir outro."""
+    workspace como padrão passa a abrir outro, e quem fica sem nenhum (inclusive o dono,
+    se era o único dele) ganha um workspace "Pessoal" novo, vazio."""
     ensure_role(ws, WorkspaceRole.OWNER, OWNER_ONLY)
     workspaces.delete_workspace(db, ws.membership)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -103,7 +104,8 @@ def change_member_role(
 @router.delete("/{workspace_id}/members/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
 def remove_member(user_id: int, db: DbSession, ws: PathWorkspace) -> Response:
     """Remove um membro (dono ou admin, para quem está abaixo). Com o seu próprio id,
-    você sai do workspace; o dono precisa transferir a posse antes."""
+    você sai do workspace; o dono precisa transferir a posse antes. Quem fica sem nenhum
+    workspace ganha um "Pessoal" novo, vazio."""
     workspaces.remove_member(db, ws.membership, user_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

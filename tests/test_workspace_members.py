@@ -15,7 +15,7 @@ from app.models.user import User
 from app.models.workspace import Workspace, WorkspaceInvite, WorkspaceMember
 from app.scripts.seed import seed
 from app.services import rate_limit as rate_limits
-from app.services import workspaces
+from app.services import users, workspaces
 from tests.conftest import workspace_of
 
 
@@ -530,6 +530,77 @@ def test_new_workspace_becomes_default_when_there_is_none(
     created = client.post("/workspaces", json={"name": "Novo"}, headers=h(ana)).json()
 
     assert created["is_default"] is True
+
+
+# --- toda conta sempre tem um workspace ------------------------------------------------
+
+
+def only_workspace(client: TestClient, user: User) -> dict[str, object]:
+    [only] = client.get("/workspaces", headers=h(user)).json()
+    assert client.get("/accounts", headers=h(user)).status_code == 200
+    return dict(only)
+
+
+def test_deleting_the_only_workspace_gives_a_fresh_personal_one(
+    client: TestClient, db: Session, ana: User
+) -> None:
+    pessoal = workspace_of(db, ana)
+    client.post("/accounts", json={"name": "Antiga", "type": "checking"}, headers=h(ana))
+
+    assert client.delete(f"/workspaces/{pessoal}", headers=h(ana)).status_code == 204
+
+    fresh = only_workspace(client, ana)
+    assert fresh["id"] != pessoal
+    assert (fresh["name"], fresh["role"], fresh["is_default"]) == ("Pessoal", "owner", True)
+    assert client.get("/accounts", headers=h(ana)).json() == []
+    assert client.get("/categories", headers=h(ana)).json()  # já vem com as padrão
+
+
+def test_leaving_the_last_workspace_gives_a_fresh_personal_one(
+    client: TestClient, db: Session, ana: User, bruno: User
+) -> None:
+    pessoal = workspace_of(db, ana)
+    join(client, ana, pessoal, bruno)
+    client.post(f"/workspaces/{pessoal}/transfer", json={"user_id": bruno.id}, headers=h(ana))
+
+    assert (
+        client.delete(f"/workspaces/{pessoal}/members/{ana.id}", headers=h(ana)).status_code == 204
+    )
+
+    fresh = only_workspace(client, ana)
+    assert fresh["id"] != pessoal
+    assert (fresh["name"], fresh["role"], fresh["is_default"]) == ("Pessoal", "owner", True)
+
+
+def test_member_removed_from_their_last_workspace_gets_a_fresh_one(
+    client: TestClient, db: Session, ana: User, bruno: User, casa: int
+) -> None:
+    join(client, ana, casa, bruno)
+    own = workspace_of(db, bruno)
+    assert client.delete(f"/workspaces/{own}", headers=h(bruno)).status_code == 204
+    # ainda participa da Casa: não ganha outro workspace
+    assert only_workspace(client, bruno)["id"] == casa
+
+    assert (
+        client.delete(f"/workspaces/{casa}/members/{bruno.id}", headers=h(ana)).status_code == 204
+    )
+
+    fresh = only_workspace(client, bruno)
+    assert fresh["id"] not in (own, casa)
+    assert (fresh["name"], fresh["role"], fresh["is_default"]) == ("Pessoal", "owner", True)
+
+
+def test_forced_account_deletion_keeps_members_with_a_workspace(
+    client: TestClient, db: Session, ana: User, bruno: User, casa: int
+) -> None:
+    join(client, ana, casa, bruno)
+    client.delete(f"/workspaces/{workspace_of(db, bruno)}", headers=h(bruno))
+
+    users.delete_user(db, db.get_one(User, ana.id), force=True)
+
+    fresh = only_workspace(client, bruno)
+    assert fresh["id"] != casa
+    assert (fresh["name"], fresh["is_default"]) == ("Pessoal", True)
 
 
 # --- excluir a conta -------------------------------------------------------------------
