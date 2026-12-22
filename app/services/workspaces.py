@@ -9,6 +9,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from app.models.enums import WorkspaceRole
+from app.models.salary import SalarySetting
 from app.models.user import User
 from app.models.workspace import Workspace, WorkspaceInvite, WorkspaceMember
 from app.schemas.workspace import (
@@ -252,6 +253,12 @@ def remove_member(db: Session, actor: Membership, user_id: int) -> None:
     ):
         raise ForbiddenError("você só pode remover quem está abaixo de você")
     db.delete(target)
+    # o salário de quem sai deixa de entrar na renda do workspace
+    db.execute(
+        delete(SalarySetting).where(
+            SalarySetting.workspace_id == actor.workspace.id, SalarySetting.user_id == user_id
+        )
+    )
     db.flush()
     _ensure_default(db, user_id)
     db.commit()

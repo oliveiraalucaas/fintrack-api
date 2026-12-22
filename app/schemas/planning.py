@@ -86,6 +86,8 @@ class PlannedEntryRead(BaseModel):
     installment_number: int
     installment_total: int
     notes: str | None
+    created_by_id: int | None = Field(description="Quem lançou (None se a pessoa saiu)")
+    created_by_name: str | None
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -106,6 +108,13 @@ class PersonTotal(BaseModel):
     total: Money
 
 
+class MemberSalary(BaseModel):
+    user_id: int
+    full_name: str
+    amount: Money
+    pay_day: int
+
+
 class MonthBalance(BaseModel):
     month: str
     balance: Money
@@ -116,7 +125,12 @@ class PlanningSummary(BaseModel):
 
     month: str
     available_months: list[str]
-    salary: Money = Field(description="Salário fixo que vale no mês (já somado nas entradas)")
+    salary: Money = Field(
+        description="Salário fixo do mês, somando o de cada membro (já entra nas entradas)"
+    )
+    salary_by_member: list[MemberSalary] = Field(
+        description="Salário fixo de cada membro no mês, do maior para o menor"
+    )
     total_income: Money = Field(
         description="Entradas do mês: salário fixo + entradas lançadas (valor real, ou o previsto)"
     )

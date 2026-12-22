@@ -1,11 +1,15 @@
 import datetime as dt
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 from sqlalchemy import CheckConstraint, Date, Enum, ForeignKey, Index, Numeric, String, Text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin
 from app.models.enums import PlannedKind, PlannedStatus
+
+if TYPE_CHECKING:
+    from app.models.user import User
 
 MAX_INSTALLMENTS = 120  # 10 anos de parcelas mensais
 
@@ -67,3 +71,8 @@ class PlannedEntry(TimestampMixin, Base):
     installment_number: Mapped[int] = mapped_column(default=1)
     installment_total: Mapped[int] = mapped_column(default=1)
     notes: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped["User | None"] = relationship(lazy="selectin")
+
+    @property
+    def created_by_name(self) -> str | None:
+        return self.created_by.full_name if self.created_by is not None else None
