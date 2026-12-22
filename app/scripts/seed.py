@@ -22,7 +22,7 @@ from app.db.session import SessionLocal
 from app.models.enums import AccountType, PlannedKind, PlannedStatus
 from app.schemas.account import AccountCreate
 from app.schemas.budget import BudgetCreate
-from app.schemas.planning import PlannedEntryCreate
+from app.schemas.planning import PlannedEntryCreate, SalaryUpdate
 from app.schemas.user import UserCreate
 from app.services import accounts, budgets, imports, planning, users
 from app.services.categories import list_categories
@@ -140,8 +140,16 @@ def seed(db: Session, today: dt.date, reset: bool = False) -> str:
 
 
 def seed_planning(db: Session, user_id: int, today: dt.date, category_ids: dict[str, int]) -> None:
-    """Planejamento do mês atual: contas, parcelas e valores a receber (nomes fictícios)."""
+    """Planejamento do mês atual: salário fixo, contas, parcelas e valores a receber
+    (nomes fictícios)."""
     month = today.replace(day=1)
+    salary_start = _month_starts(today, MONTHS)[0].strftime("%Y-%m")
+    planning.set_salary(
+        db,
+        user_id,
+        SalaryUpdate(amount=Decimal("7200.00"), pay_day=5, effective_from=salary_start),
+        default_month=salary_start,
+    )
 
     def add(kind: PlannedKind, day: int, description: str, amount: str, **extra: object) -> None:
         planning.create_series(
@@ -159,7 +167,6 @@ def seed_planning(db: Session, user_id: int, today: dt.date, category_ids: dict[
         )
 
     paid = PlannedStatus.PAID
-    add(PlannedKind.INCOME, 5, "Salário", "7200.00", status=paid, actual_amount=Decimal("7200"))
     add(PlannedKind.INCOME, 20, "Freela de design", "900.00")
     moradia, contas = category_ids["Moradia"], category_ids["Contas"]
     add(PlannedKind.EXPENSE, 5, "Aluguel", "1800.00", status=paid, category_id=moradia)

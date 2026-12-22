@@ -11,12 +11,14 @@ from collections import defaultdict
 from decimal import Decimal
 
 from sqlalchemy import Select, delete, extract, func, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.core.numbers import percentage
 from app.models.category import Category
 from app.models.enums import CategoryKind, PlannedKind, PlannedStatus
 from app.models.planned_entry import PlannedEntry
+from app.models.salary import SalarySetting
 from app.schemas.planning import (
     MonthBalance,
     PersonTotal,
@@ -24,6 +26,9 @@ from app.schemas.planning import (
     PlannedEntryRead,
     PlannedEntryUpdate,
     PlanningSummary,
+    SalaryRead,
+    SalaryStatus,
+    SalaryUpdate,
 )
 from app.services import categories
 from app.services.budgets import month_bounds
@@ -187,6 +192,74 @@ def _available_months(db: Session, user_id: int) -> list[str]:
     return sorted(f"{int(y):04d}-{int(m):02d}" for y, m in rows)
 
 
+def first_day(month: str) -> dt.date:
+    return month_bounds(month)[0]
+
+
+def _salary_settings(db: Session, user_id: int) -> list[SalarySetting]:
+    return list(
+        db.scalars(
+            select(SalarySetting)
+            .where(SalarySetting.user_id == user_id)
+            .order_by(SalarySetting.effective_from)
+        )
+    )
+
+
+def _salary_in(settings: list[SalarySetting], month: str) -> SalarySetting | None:
+    """O registro mais recente que começou até `month` (a lista vem ordenada)."""
+    start = first_day(month)
+    current = None
+    for setting in settings:
+        if setting.effective_from > start:
+            break
+        current = setting
+    return current
+
+
+def _salary_amount(settings: list[SalarySetting], month: str) -> Decimal:
+    setting = _salary_in(settings, month)
+    return setting.amount if setting is not None else ZERO
+
+
+def _salary_read(setting: SalarySetting) -> SalaryRead:
+    return SalaryRead(
+        amount=setting.amount,
+        pay_day=setting.pay_day,
+        effective_from=month_of(setting.effective_from),
+    )
+
+
+def salary_status(db: Session, user_id: int, month: str) -> SalaryStatus:
+    settings = _salary_settings(db, user_id)
+    current = _salary_in(settings, month)
+    return SalaryStatus(
+        month=month,
+        current=_salary_read(current) if current is not None and current.amount > 0 else None,
+        history=[_salary_read(s) for s in settings],
+    )
+
+
+def set_salary(db: Session, user_id: int, data: SalaryUpdate, default_month: str) -> SalaryStatus:
+    """Grava o salário a partir do mês (substitui se já houver valor naquele mês)."""
+    month = data.effective_from or default_month
+    statement = insert(SalarySetting).values(
+        user_id=user_id, effective_from=first_day(month), amount=data.amount, pay_day=data.pay_day
+    )
+    db.execute(
+        statement.on_conflict_do_update(
+            constraint="uq_salary_settings_user_month",
+            set_={
+                "amount": statement.excluded.amount,
+                "pay_day": statement.excluded.pay_day,
+                "updated_at": func.now(),
+            },
+        )
+    )
+    db.commit()
+    return salary_status(db, user_id, month)
+
+
 def effective_amount(entry: PlannedEntry) -> Decimal:
     """Valor real quando houver; senão o previsto (regra "um herda do outro" da planilha)."""
     return entry.actual_amount if entry.actual_amount is not None else entry.expected_amount
@@ -195,8 +268,10 @@ def effective_amount(entry: PlannedEntry) -> Decimal:
 def summary(db: Session, user_id: int, month: str) -> PlanningSummary:
     """Mesmas contas do getDashboardData da planilha, para o mês `month` (AAAA-MM)."""
     of_month = list_entries(db, user_id, month=month)
+    salaries = _salary_settings(db, user_id)
+    salary = _salary_amount(salaries, month)
 
-    total_income = ZERO
+    total_income = salary
     expenses_total = ZERO
     expenses_expected = ZERO
     expenses_pending = ZERO
@@ -224,6 +299,7 @@ def summary(db: Session, user_id: int, month: str) -> PlanningSummary:
     return PlanningSummary(
         month=month,
         available_months=_available_months(db, user_id),
+        salary=salary,
         total_income=total_income,
         receivables_total=receivables_total,
         total_with_receivables=total_with_receivables,
@@ -239,12 +315,14 @@ def summary(db: Session, user_id: int, month: str) -> PlanningSummary:
             PersonTotal(person=p, total=t)
             for p, t in sorted(by_person.items(), key=lambda item: (-item[1], item[0]))
         ],
-        balance_evolution=_balance_evolution(db, user_id),
+        balance_evolution=_balance_evolution(db, user_id, salaries),
     )
 
 
-def _balance_evolution(db: Session, user_id: int) -> list[MonthBalance]:
-    """Saldo (entradas - despesas) de cada mês com lançamentos."""
+def _balance_evolution(
+    db: Session, user_id: int, salaries: list[SalarySetting]
+) -> list[MonthBalance]:
+    """Saldo (salário + entradas - despesas) de cada mês com lançamentos."""
     balances: dict[str, Decimal] = defaultdict(lambda: ZERO)
     query = _base_query(user_id).where(
         PlannedEntry.kind.in_([PlannedKind.INCOME, PlannedKind.EXPENSE])
@@ -252,4 +330,7 @@ def _balance_evolution(db: Session, user_id: int) -> list[MonthBalance]:
     for entry in db.scalars(query):
         sign = 1 if entry.kind == PlannedKind.INCOME else -1
         balances[month_of(entry.due_date)] += sign * effective_amount(entry)
-    return [MonthBalance(month=m, balance=balances[m]) for m in sorted(balances)]
+    return [
+        MonthBalance(month=m, balance=balances[m] + _salary_amount(salaries, m))
+        for m in sorted(balances)
+    ]

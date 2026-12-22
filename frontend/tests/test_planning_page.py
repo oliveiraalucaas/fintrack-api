@@ -149,17 +149,72 @@ def test_empty_month(fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest])
     assert "Nenhum valor pendente." in infos
 
 
-def test_balance_chart_stops_at_selected_month(
-    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
-) -> None:
+def chart_with_future_month(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest], salary: str
+) -> str:
     summary = dict(fake_api.routes[("GET", "/planning/summary")])
+    summary["salary"] = salary
     summary["balance_evolution"] = [
         *summary["balance_evolution"],
         {"month": "2099-01", "balance": "-500.00"},
     ]
     fake_api.routes[("GET", "/planning/summary")] = summary
     app = open_planning(fake_api, logged_in)
-
     [chart] = app.get("vega_lite_chart")
-    months = set(chart.proto.datasets[0].data.data.columns) if False else None  # noqa: F841
-    assert "2099" not in str(chart.proto)
+    return str(chart.proto)
+
+
+def test_balance_chart_without_salary_stops_at_selected_month(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    spec = chart_with_future_month(fake_api, logged_in, "0.00")
+
+    assert "dez/2026" in spec
+    assert "jan/2099" not in spec
+
+
+def test_balance_chart_with_salary_shows_future_months(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    spec = chart_with_future_month(fake_api, logged_in, "7200.00")
+
+    assert "jan/2099" in spec
+
+
+def test_salary_section_shows_current_value(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    app = open_planning(fake_api, logged_in)
+
+    assert any(e.label == "Salário fixo: R$ 7.200,00" for e in app.expander)
+    assert any("todo dia 5, valendo desde jun/2026" in c.value for c in app.caption)
+    amount = next(n for n in app.number_input if n.label == "Valor do salário")
+    assert amount.value == 7200.0
+
+
+def test_save_salary_from_selected_month(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    fake_api.routes[("PUT", "/planning/salary")] = fake_api.routes[("GET", "/planning/salary")]
+    app = open_planning(fake_api, logged_in)
+    month = next(s for s in app.selectbox if s.label == "Mês").value
+
+    next(n for n in app.number_input if n.label == "Valor do salário").set_value(8000.0)
+    next(n for n in app.number_input if n.label == "Dia do pagamento").set_value(10)
+    run(next(b for b in app.button if b.label.startswith("Salvar a partir de")).click())
+
+    [put] = calls(fake_api, "PUT", "/planning/salary")
+    assert put[2]["json"] == {"amount": "8000.00", "pay_day": 10, "effective_from": month}
+
+
+def test_salary_not_defined(fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]) -> None:
+    fake_api.routes[("GET", "/planning/salary")] = {
+        "month": "2026-12",
+        "current": None,
+        "history": [],
+    }
+    app = open_planning(fake_api, logged_in)
+
+    assert any(e.label == "Salário fixo: não definido" for e in app.expander)
+    amount = next(n for n in app.number_input if n.label == "Valor do salário")
+    assert amount.value is None

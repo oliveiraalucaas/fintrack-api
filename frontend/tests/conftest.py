@@ -94,6 +94,7 @@ ROUTES: dict[tuple[str, str], Any] = {
     ("GET", "/planning/summary"): {
         "month": "2026-12",
         "available_months": ["2026-11", "2026-12", "2027-01"],
+        "salary": "7200.00",
         "total_income": "8100.00",
         "receivables_total": "750.00",
         "total_with_receivables": "8850.00",
@@ -145,6 +146,11 @@ ROUTES: dict[tuple[str, str], Any] = {
             {"month": "2026-11", "balance": "-120.00"},
             {"month": "2026-12", "balance": "4600.00"},
         ],
+    },
+    ("GET", "/planning/salary"): {
+        "month": "2026-12",
+        "current": {"amount": "7200.00", "pay_day": 5, "effective_from": "2026-06"},
+        "history": [{"amount": "7200.00", "pay_day": 5, "effective_from": "2026-06"}],
     },
     ("GET", "/rules"): [{"pattern": "uber", "match_type": "word", "category_id": 1, "priority": 0}],
 }
