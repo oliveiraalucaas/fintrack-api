@@ -163,6 +163,23 @@ def can_edit() -> bool:
     return can("editor")
 
 
+def is_demo() -> bool:
+    return bool(st.session_state.get("user", {}).get("email") == DEMO_EMAIL)
+
+
+def demo_tip() -> None:
+    """Logo depois de entrar com a conta demo: aponta para o workspace compartilhado."""
+    if not st.session_state.pop("demo_tip", False) or not is_demo():
+        return
+    others = [w for w in load_workspaces() if w["id"] != st.session_state.get("workspace_id")]
+    if others:
+        st.info(
+            f"A conta demo também participa do workspace **{others[0]['name']}**, dividido "
+            "com outra pessoa: troque no seletor **Workspace**, no menu lateral, para ver o "
+            "planejamento a dois e quem lançou cada gasto."
+        )
+
+
 def switch_workspace(workspace_id: int | None, notice: str | None = None) -> None:
     """Troca de workspace na próxima execução (o seletor já foi desenhado nesta)."""
     load_workspaces(refresh=True)
@@ -326,8 +343,12 @@ def login_page() -> None:
             if st.form_submit_button("Entrar", type="primary", width="stretch"):
                 login(email, password)
         if st.button("Entrar com a conta demo", width="stretch"):
+            st.session_state["demo_tip"] = True
             login(DEMO_EMAIL, DEMO_PASSWORD)
-        st.caption("A conta demo tem 6 meses de dados fictícios e é recriada a cada deploy.")
+        st.caption(
+            "A conta demo tem 6 meses de dados fictícios, um workspace dividido com outra "
+            "pessoa e é recriada a cada deploy."
+        )
     with right:
         st.subheader("Criar conta")
         with st.form("register"):
@@ -992,6 +1013,13 @@ def members_page() -> None:
         ),
         wide="Nome",
     )
+    if is_demo():
+        st.info(
+            "A conta demo é pública: aqui dá para ver quem participa e com que papel, mas "
+            "não convidar, mudar papéis ou alterar workspaces. Crie uma conta para testar "
+            "os convites."
+        )
+        return
     below = [r for r in ("admin", "editor", "viewer") if ROLE_RANK[r] < ROLE_RANK[my_role]]
     if can("admin"):
         invite_section(path, below)
@@ -1217,6 +1245,7 @@ def main() -> None:
     if notice := st.session_state.pop("notice", None):
         st.success(notice)
     invite_banner()
+    demo_tip()
     if not can_edit():
         st.info(READ_ONLY)
     page.run()

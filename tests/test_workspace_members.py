@@ -13,6 +13,7 @@ from app.core.security import create_access_token
 from app.models.enums import WorkspaceRole
 from app.models.user import User
 from app.models.workspace import Workspace, WorkspaceInvite, WorkspaceMember
+from app.schemas.workspace import InviteCreate
 from app.scripts.seed import seed
 from app.services import rate_limit as rate_limits
 from app.services import users, workspaces
@@ -720,3 +721,104 @@ def test_demo_reset_works_even_with_members(
 
     assert "criado" in seed(db, dt.date(2026, 12, 15), reset=True)
     assert [w["name"] for w in client.get("/workspaces", headers=h(ana)).json()] == ["Pessoal"]
+
+
+# (método, rota do OpenAPI): toda rota que altera workspaces precisa barrar a conta demo
+DEMO_BLOCKED = {
+    ("POST", "/workspaces"),
+    ("PATCH", "/workspaces/{workspace_id}"),
+    ("DELETE", "/workspaces/{workspace_id}"),
+    ("PUT", "/workspaces/{workspace_id}/default"),
+    ("POST", "/workspaces/{workspace_id}/transfer"),
+    ("PATCH", "/workspaces/{workspace_id}/members/{user_id}"),
+    ("DELETE", "/workspaces/{workspace_id}/members/{user_id}"),
+    ("POST", "/workspaces/{workspace_id}/invites"),
+    ("DELETE", "/workspaces/{workspace_id}/invites/{invite_id}"),
+}
+
+
+def test_every_workspace_change_is_listed_for_the_demo() -> None:
+    from app.main import app
+
+    changes = {
+        (method.upper(), path)
+        for path, operations in app.openapi()["paths"].items()
+        if path.startswith("/workspaces")
+        for method in operations
+        if method in {"post", "put", "patch", "delete"}
+    }
+    assert changes == DEMO_BLOCKED
+
+
+def test_public_demo_cannot_change_workspaces(client: TestClient, db: Session) -> None:
+    """Todo visitante usa a mesma conta demo: ela não pode excluir, renomear ou sair do
+    workspace compartilhado para os outros. Cada pedido abaixo daria certo para uma conta
+    comum (a demo é dona do Pessoal e editora da Casa)."""
+    seed(db, dt.date(2026, 11, 25))
+    demo = users.get_by_email(db, get_settings().demo_email)
+    partner = users.get_by_email(db, "rafael.demo@example.com")
+    assert demo is not None
+    assert partner is not None
+    pessoal, casa = (w["id"] for w in client.get("/workspaces", headers=h(demo)).json())
+    # para mudar papel, passar a posse e cancelar convite, o Pessoal precisa de alguém e
+    # de um convite (direto no banco: a API já não deixaria)
+    db.add(WorkspaceMember(workspace_id=pessoal, user_id=partner.id, role=WorkspaceRole.VIEWER))
+    db.commit()
+    owner = workspaces.get_membership(db, demo.id, pessoal)
+    assert owner is not None
+    pending = workspaces.create_invite(
+        db, owner, InviteCreate(email="alguem@example.com"), dt.datetime.now(dt.UTC)
+    )
+    requests = {
+        ("POST", "/workspaces"): ("/workspaces", {"name": "Spam"}),
+        ("PATCH", "/workspaces/{workspace_id}"): (f"/workspaces/{pessoal}", {"name": "Spam"}),
+        ("DELETE", "/workspaces/{workspace_id}"): (f"/workspaces/{pessoal}", None),
+        ("PUT", "/workspaces/{workspace_id}/default"): (f"/workspaces/{casa}/default", None),
+        ("POST", "/workspaces/{workspace_id}/transfer"): (
+            f"/workspaces/{pessoal}/transfer",
+            {"user_id": partner.id},
+        ),
+        ("PATCH", "/workspaces/{workspace_id}/members/{user_id}"): (
+            f"/workspaces/{pessoal}/members/{partner.id}",
+            {"role": "editor"},
+        ),
+        ("DELETE", "/workspaces/{workspace_id}/members/{user_id}"): (
+            f"/workspaces/{casa}/members/{demo.id}",
+            None,
+        ),
+        ("POST", "/workspaces/{workspace_id}/invites"): (
+            f"/workspaces/{pessoal}/invites",
+            {"email": "alguem@example.com"},
+        ),
+        ("DELETE", "/workspaces/{workspace_id}/invites/{invite_id}"): (
+            f"/workspaces/{pessoal}/invites/{pending.id}",
+            None,
+        ),
+    }
+    assert set(requests) == DEMO_BLOCKED
+
+    for (method, _), (path, body) in requests.items():
+        response = client.request(method, path, json=body, headers=h(demo))
+        assert response.status_code == 403, (method, path, response.text)
+        assert "demo" in response.json()["detail"]
+
+    after = client.get("/workspaces", headers=h(demo)).json()
+    assert [(w["name"], w["role"], w["is_default"]) for w in after] == [
+        ("Pessoal", "owner", True),
+        ("Casa", "editor", False),
+    ]
+    assert role_of(db, pessoal, partner) == WorkspaceRole.VIEWER
+    # o que é dado continua liberado: a demo lança na Casa como editora
+    joint = client.get("/accounts", headers=h(demo, casa)).json()[0]
+    created = client.post(
+        "/transactions",
+        json={
+            "account_id": joint["id"],
+            "date": "2026-11-20",
+            "description": "Padaria",
+            "amount": "-18.50",
+        },
+        headers=h(demo, casa),
+    )
+    assert created.status_code == 201
+    assert created.json()["created_by_name"] == "Usuária Demo"

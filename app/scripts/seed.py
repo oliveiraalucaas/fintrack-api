@@ -4,8 +4,10 @@ Uso:
     python -m app.scripts.seed            # cria se ainda não existir
     python -m app.scripts.seed --reset    # apaga o usuário demo e recria
 
-As transações entram pelo mesmo fluxo de importação de CSV da API, então já saem
-categorizadas pelas regras padrão e deduplicadas.
+As transações do workspace pessoal entram pelo mesmo fluxo de importação de CSV da API,
+então já saem categorizadas pelas regras padrão e deduplicadas. O demo também participa,
+como editor, do workspace "Casa" de uma segunda pessoa fictícia, para mostrar o
+planejamento a dois.
 """
 
 import argparse
@@ -14,23 +16,34 @@ import datetime as dt
 import io
 import os
 import random
+import secrets
 from decimal import Decimal
+from functools import partial
 
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.db.session import SessionLocal
-from app.models.enums import AccountType, PlannedKind, PlannedStatus
+from app.models.enums import AccountType, PlannedKind, PlannedStatus, WorkspaceRole
+from app.models.user import User
+from app.models.workspace import WorkspaceMember
 from app.schemas.account import AccountCreate
 from app.schemas.budget import BudgetCreate
 from app.schemas.planning import PlannedEntryCreate, SalaryUpdate
+from app.schemas.transaction import TransactionCreate
 from app.schemas.user import UserCreate
-from app.services import accounts, budgets, imports, planning, users, workspaces
+from app.services import accounts, budgets, imports, planning, transactions, users, workspaces
 from app.services.categories import list_categories
 
 DEMO_EMAIL = get_settings().demo_email
 DEMO_PASSWORD = os.getenv("DEMO_PASSWORD", "demo1234")
 MONTHS = 6
+# a outra pessoa do workspace compartilhado: example.com não recebe e-mail, então ninguém
+# consegue entrar com essa conta pelo Google
+PARTNER_EMAIL = "rafael.demo@example.com"
+PARTNER_NAME = "Rafael Demo"
+SHARED_NAME = "Casa"
+SHARED_MONTHS = 3
 
 # (descrição, faixa de valor, vezes por mês)
 CHECKING_EXPENSES = [
@@ -111,6 +124,8 @@ def seed(db: Session, today: dt.date, reset: bool = False) -> str:
             return f"usuário demo já existe ({DEMO_EMAIL}); use --reset para recriar"
         # force: o demo é público, e nada pode impedir de recriá-lo a cada deploy
         users.delete_user(db, existing, force=True)
+    if (partner := users.get_by_email(db, PARTNER_EMAIL)) is not None:
+        users.delete_user(db, partner, force=True)
 
     user = users.create_user(
         db, UserCreate(email=DEMO_EMAIL, full_name="Usuária Demo", password=DEMO_PASSWORD)
@@ -138,7 +153,35 @@ def seed(db: Session, today: dt.date, reset: bool = False) -> str:
             db, ws_id, BudgetCreate(category_id=category_ids[name], monthly_limit=Decimal(limit))
         )
     seed_planning(db, ws_id, user.id, today, category_ids)
-    return f"usuário demo criado: {DEMO_EMAIL}"
+    seed_shared(db, user, today)
+    return f"usuário demo criado: {DEMO_EMAIL} (e o workspace {SHARED_NAME}, com {PARTNER_NAME})"
+
+
+def _plan(
+    db: Session,
+    workspace_id: int,
+    author_id: int,
+    month: dt.date,
+    kind: PlannedKind,
+    day: int,
+    description: str,
+    amount: str,
+    **extra: object,
+) -> None:
+    planning.create_series(
+        db,
+        workspace_id,
+        author_id,
+        PlannedEntryCreate.model_validate(
+            {
+                "kind": kind,
+                "due_date": month.replace(day=day),
+                "description": description,
+                "expected_amount": Decimal(amount),
+                **extra,
+            }
+        ),
+    )
 
 
 def seed_planning(
@@ -156,22 +199,7 @@ def seed_planning(
         default_month=salary_start,
     )
 
-    def add(kind: PlannedKind, day: int, description: str, amount: str, **extra: object) -> None:
-        planning.create_series(
-            db,
-            workspace_id,
-            user_id,
-            PlannedEntryCreate.model_validate(
-                {
-                    "kind": kind,
-                    "due_date": month.replace(day=day),
-                    "description": description,
-                    "expected_amount": Decimal(amount),
-                    **extra,
-                }
-            ),
-        )
-
+    add = partial(_plan, db, workspace_id, user_id, month)
     paid = PlannedStatus.PAID
     add(PlannedKind.INCOME, 20, "Freela de design", "900.00")
     moradia, contas = category_ids["Moradia"], category_ids["Contas"]
@@ -217,6 +245,102 @@ def seed_planning(
     )
     add(PlannedKind.RECEIVABLE, 15, "Parte da viagem", "380.00", person="Carla")
     add(PlannedKind.RECEIVABLE, 28, "Ingresso do show", "120.00", person="Bruno")
+
+
+# (dia, descrição, faixa de valor, categoria, quem lança): o que passa pela conta conjunta
+SHARED_TRANSACTIONS = [
+    (5, "Transferência da Usuária Demo", (3500, 3500), "Outras receitas", "demo"),
+    (5, "Transferência do Rafael Demo", (3500, 3500), "Outras receitas", "partner"),
+    (5, "Aluguel", (-2400, -2400), "Moradia", "partner"),
+    (8, "Mercado do mês", (-1250, -980), "Mercado", "demo"),
+    (10, "Condomínio", (-650, -650), "Moradia", "demo"),
+    (12, "Energia", (-240, -170), "Contas", "demo"),
+    (15, "Internet", (-129.9, -129.9), "Contas", "partner"),
+    (18, "Diarista", (-300, -300), "Moradia", "partner"),
+    (20, "Pet shop - ração do Thor", (-210, -160), "Outros", "demo"),
+    (22, "Feira e hortifrúti", (-220, -140), "Mercado", "partner"),
+]
+
+
+def seed_shared(db: Session, demo: User, today: dt.date) -> None:
+    """Workspace "Casa", do Rafael (fictício), em que a conta demo é editora: mostra o
+    planejamento a dois, com quem lançou cada coisa e o salário de cada um. Ninguém entra
+    como o Rafael: a senha dele é aleatória e não fica guardada em lugar nenhum."""
+    partner = users.create_user(
+        db,
+        UserCreate(email=PARTNER_EMAIL, full_name=PARTNER_NAME, password=secrets.token_urlsafe(32)),
+    )
+    ws_id = workspaces.create_workspace(db, partner.id, SHARED_NAME).workspace.id
+    db.add(WorkspaceMember(workspace_id=ws_id, user_id=demo.id, role=WorkspaceRole.EDITOR))
+    db.commit()
+    authors = {"demo": demo.id, "partner": partner.id}
+    category_ids = {c.name: c.id for c in list_categories(db, ws_id)}
+
+    joint = accounts.create_account(
+        db, ws_id, AccountCreate(name="Conta conjunta", type=AccountType.CHECKING)
+    )
+    rng = random.Random(7)  # noqa: S311 - dados fictícios, não é criptografia
+    for month_start in _month_starts(today, SHARED_MONTHS):
+        for day, description, (low, high), category, author in SHARED_TRANSACTIONS:
+            amount = _amount(rng, low, high)
+            if (date := month_start.replace(day=day)) <= today:
+                transactions.create_transaction(
+                    db,
+                    ws_id,
+                    authors[author],
+                    TransactionCreate(
+                        account_id=joint.id,
+                        category_id=category_ids[category],
+                        date=date,
+                        description=description,
+                        amount=amount,
+                    ),
+                )
+    for name, limit in [("Mercado", "1500"), ("Contas", "400")]:
+        budgets.create_budget(
+            db, ws_id, BudgetCreate(category_id=category_ids[name], monthly_limit=Decimal(limit))
+        )
+
+    start = _month_starts(today, SHARED_MONTHS)[0].strftime("%Y-%m")
+    for author, salary, pay_day in [("demo", "7200.00", 5), ("partner", "6800.00", 10)]:
+        planning.set_salary(
+            db,
+            ws_id,
+            authors[author],
+            SalaryUpdate(amount=Decimal(salary), pay_day=pay_day, effective_from=start),
+            default_month=start,
+        )
+
+    month = today.replace(day=1)
+    by_demo = partial(_plan, db, ws_id, demo.id, month)
+    by_partner = partial(_plan, db, ws_id, partner.id, month)
+    paid, moradia, contas = PlannedStatus.PAID, category_ids["Moradia"], category_ids["Contas"]
+    by_partner(PlannedKind.EXPENSE, 5, "Aluguel", "2400.00", status=paid, category_id=moradia)
+    by_demo(
+        PlannedKind.EXPENSE, 8, "Mercado do mês", "1300.00", category_id=category_ids["Mercado"]
+    )
+    by_demo(PlannedKind.EXPENSE, 10, "Condomínio", "650.00", status=paid, category_id=moradia)
+    by_demo(PlannedKind.EXPENSE, 12, "Energia", "210.00", category_id=contas)
+    by_partner(PlannedKind.EXPENSE, 15, "Internet", "129.90", category_id=contas)
+    by_partner(PlannedKind.EXPENSE, 18, "Diarista", "600.00", category_id=moradia)
+    by_partner(
+        PlannedKind.EXPENSE,
+        22,
+        "Sofá novo",
+        "389.90",
+        installment_current=3,
+        installment_total=10,
+        category_id=category_ids["Compras"],
+    )
+    by_demo(
+        PlannedKind.EXPENSE,
+        25,
+        "Viagem de fim de ano",
+        "520.00",
+        installment_current=1,
+        installment_total=6,
+        category_id=category_ids["Viagem"],
+    )
 
 
 def main() -> None:  # pragma: no cover - ponto de entrada de linha de comando

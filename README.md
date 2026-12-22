@@ -14,7 +14,7 @@ API REST de finanças pessoais em **Python + FastAPI**. Você importa o extrato 
 
 **🖥️ Interface web:** https://lom-fintrack-api.streamlit.app (botão "Entrar com a conta demo")
 
-> **Teste agora:** no Swagger, clique em **Authorize** e entre com `demo@fintrack.dev` / `demo1234`. O usuário demo tem 6 meses de dados fictícios e é recriado a cada deploy.
+> **Teste agora:** no Swagger, clique em **Authorize** e entre com `demo@fintrack.dev` / `demo1234`. O usuário demo tem 6 meses de dados fictícios, participa como editor do workspace **Casa**, dividido com uma segunda pessoa fictícia, e é recriado a cada deploy. Para agir na Casa, mande o `id` dela (veja `GET /workspaces`) no cabeçalho `X-Workspace-Id`.
 
 ![Swagger da FinTrack API](docs/screenshots/swagger-overview.png)
 
@@ -27,6 +27,7 @@ API REST de finanças pessoais em **Python + FastAPI**. Você importa o extrato 
   - O cabeçalho `X-Workspace-Id` escolhe o workspace de cada requisição; sem ele, vale o padrão da pessoa
   - **Planejamento a dois**: transações, lançamentos e importações mostram quem lançou (`created_by_name`, com filtro `created_by` nos lançamentos), e o salário fixo é de cada membro: o resumo do mês soma o de todos e mostra o de cada um (`salary_by_member`). Quem sai do workspace leva o salário junto
   - **Convites por link** (`POST /workspaces/{id}/invites`): valem 7 dias, uma vez só e só para o e-mail convidado. Também dá para mudar papéis, remover membros, sair, transferir a posse e excluir o workspace
+  - **Demo compartilhado**: a conta demo é editora da "Casa", com conta conjunta, gastos lançados pelas duas pessoas e o salário de cada uma. Como ela é pública, não cria, altera nem sai de workspaces e não participa de convites (403), para um visitante não estragar o demo dos outros
 - **Exclusão de conta** (`DELETE /users/me`): apaga a conta e os workspaces de que ela é dona, com todos os dados em cascata, além do contador de login por e-mail. Quem é dono de um workspace com outros membros precisa transferir a posse antes (409), e a conta demo é protegida. [Política de privacidade](https://fintrack-api-psi.vercel.app/privacidade) e [termos de uso](https://fintrack-api-psi.vercel.app/termos) servidos pela própria API
 - **Rate limiting**: login (10/min por IP e 30 a cada 15 min por e-mail), cadastro (5/h por IP) e importação (30/h por usuário), com resposta 429 e `Retry-After`
 - **Contas e transações**: CRUD com saldo calculado, filtros (período, conta, categoria, receita/despesa, busca) e paginação
@@ -54,11 +55,15 @@ API REST de finanças pessoais em **Python + FastAPI**. Você importa o extrato 
 
 ## Interface web (Streamlit)
 
-A pasta [`frontend/`](frontend/) tem uma interface em **Streamlit** que consome a API: painel com indicadores, gráficos e metas, planejamento mensal com contas, parcelas e valores a receber, lista de transações com filtros, importação de extratos, sugestões de regras e exportação em Excel e PDF. Um seletor na barra lateral troca de workspace, e a página **Membros** gera os links de convite, muda papéis e cuida de sair, passar a posse e excluir o workspace; quem é leitor vê tudo sem os formulários de edição. Ela tem botões para entrar com a conta demo ou com o Google e está no ar em **https://lom-fintrack-api.streamlit.app** (Streamlit Community Cloud).
+A pasta [`frontend/`](frontend/) tem uma interface em **Streamlit** que consome a API: painel com indicadores, gráficos e metas, planejamento mensal com contas, parcelas e valores a receber, lista de transações com filtros, importação de extratos, sugestões de regras e exportação em Excel e PDF. Um seletor na barra lateral troca de workspace, e a página **Membros** gera os links de convite, muda papéis e cuida de sair, passar a posse e excluir o workspace; quem é leitor vê tudo sem os formulários de edição. Com a conta demo, troque para o workspace **Casa** para ver o planejamento a dois: quem lançou cada gasto e a renda somando o salário das duas pessoas. Ela tem botões para entrar com a conta demo ou com o Google e está no ar em **https://lom-fintrack-api.streamlit.app** (Streamlit Community Cloud).
 
 ![Demonstração da interface: login demo, painel, transações, regras e exportação](docs/screenshots/demo.gif)
 
 ![Painel da interface Streamlit](docs/screenshots/streamlit-painel.png)
+
+![Workspace Casa da conta demo: membros e papéis](docs/screenshots/streamlit-membros.png)
+
+![Planejamento a dois na Casa: quem lançou cada gasto](docs/screenshots/streamlit-planejamento-casa.png)
 
 ```bash
 make frontend     # interface em http://localhost:8501 apontando para a API local
@@ -145,6 +150,8 @@ tests/                # pytest num Postgres real
 | Índices únicos parciais: um dono por workspace e um workspace padrão por pessoa | A regra vale também no banco, mesmo numa corrida entre requisições |
 | Papéis em hierarquia: só se convida, promove ou remove quem fica **abaixo** de você | Um admin não cria outro admin nem tira o dono; a posse só muda por transferência |
 | Toda conta sempre tem um workspace: quem fica sem nenhum (excluiu o último, saiu ou foi removido) ganha um "Pessoal" novo, vazio | As rotas sem `X-Workspace-Id` e a interface sempre têm um workspace padrão para abrir |
+| A conta demo lança dados, mas não mexe em workspaces nem em convites; um teste compara a lista bloqueada com **todas** as rotas de escrita de `/workspaces` do OpenAPI | Todos os visitantes usam a mesma conta: ninguém consegue apagar, renomear ou tirar o demo do workspace compartilhado para os outros |
+| A segunda pessoa do demo tem senha aleatória, que não fica guardada, e e-mail em `example.com` | Ninguém entra como ela, nem pelo Google |
 | Convite: token aleatório no link, só o **hash SHA-256** no banco, enviado no corpo do `POST` (não na URL) | Quem lê o banco ou os logs de acesso não consegue usar o convite |
 | Convite preso ao e-mail, de uso único (apagado com `DELETE ... RETURNING`) e com validade de 7 dias | Um link vazado não serve para outra conta, e dois aceites ao mesmo tempo não passam os dois |
 
@@ -228,12 +235,12 @@ Os previews estão desativados (`ignoreCommand` em `vercel.json`): a validação
 - [x] Planejamento mensal: contas, parcelas e valores a receber (migrado da planilha)
 - [x] Salário fixo com histórico de valores
 - [x] Exclusão de conta, política de privacidade e termos de uso
-- [ ] Workspaces compartilhados (ex.: um casal controlando os gastos juntos)
+- [x] Workspaces compartilhados (ex.: um casal controlando os gastos juntos)
   - [x] Dados por workspace, papéis (dono, admin, editor, leitor) e salário por membro
   - [x] Membros e convites por link
   - [x] Planejamento a dois: renda por pessoa e "lançado por" na API
   - [x] Interface: seletor de workspace, página de membros, aceite do convite e "lançado por"
-  - [ ] Regras de exclusão de conta com workspace compartilhado e demo compartilhado
+  - [x] Regras de exclusão de conta com workspace compartilhado e demo compartilhado
 
 ## Licença
 
