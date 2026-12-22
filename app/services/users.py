@@ -119,7 +119,7 @@ def login_with_google(db: Session, identity: GoogleIdentity) -> GoogleLoginResul
     raise AssertionError("unreachable")  # pragma: no cover
 
 
-def delete_user(db: Session, user: User) -> None:
+def delete_user(db: Session, user: User, *, force: bool = False) -> None:
     """Exclui a conta e os workspaces de que ela é dona (contas, transações,
     planejamento... vão em cascata).
 
@@ -130,7 +130,7 @@ def delete_user(db: Session, user: User) -> None:
 
     Se ela for dona de um workspace com outros membros, nada é apagado (ConflictError):
     antes é preciso transferir a posse ou remover os membros, para não apagar os dados
-    de quem divide o workspace.
+    de quem divide o workspace. `force` pula essa checagem (usado no reset da conta demo).
     """
     others = WorkspaceMember.__table__.alias("others")
     shared = list(
@@ -145,7 +145,7 @@ def delete_user(db: Session, user: User) -> None:
             .order_by(Workspace.name)
         )
     )
-    if shared:
+    if shared and not force:
         raise ConflictError(
             "você é dono de workspaces com outros membros ("
             + ", ".join(shared)

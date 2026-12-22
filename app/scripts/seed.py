@@ -109,7 +109,8 @@ def seed(db: Session, today: dt.date, reset: bool = False) -> str:
     if existing is not None:
         if not reset:
             return f"usuário demo já existe ({DEMO_EMAIL}); use --reset para recriar"
-        users.delete_user(db, existing)
+        # force: o demo é público, e nada pode impedir de recriá-lo a cada deploy
+        users.delete_user(db, existing, force=True)
 
     user = users.create_user(
         db, UserCreate(email=DEMO_EMAIL, full_name="Usuária Demo", password=DEMO_PASSWORD)
