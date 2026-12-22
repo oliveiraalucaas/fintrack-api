@@ -18,6 +18,7 @@ from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.db.session import SessionLocal
 from app.models.enums import AccountType, PlannedKind, PlannedStatus
 from app.schemas.account import AccountCreate
@@ -27,7 +28,7 @@ from app.schemas.user import UserCreate
 from app.services import accounts, budgets, imports, planning, users
 from app.services.categories import list_categories
 
-DEMO_EMAIL = os.getenv("DEMO_EMAIL", "demo@fintrack.dev")
+DEMO_EMAIL = get_settings().demo_email
 DEMO_PASSWORD = os.getenv("DEMO_PASSWORD", "demo1234")
 MONTHS = 6
 

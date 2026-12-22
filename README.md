@@ -22,6 +22,7 @@ API REST de finanças pessoais em **Python + FastAPI**. Você importa o extrato 
 
 - **Autenticação JWT**: cadastro e login (fluxo OAuth2 password, que funciona no botão Authorize do Swagger), senhas com hash Argon2id
 - **Login com o Google** (`POST /auth/google`): a API valida o ID token do Google (assinatura RS256 com as chaves públicas do Google, `aud`, `iss`, validade e e-mail verificado), cria a conta no primeiro acesso e continua com **uma conta por e-mail**
+- **Exclusão de conta** (`DELETE /users/me`): apaga a conta e todos os dados em cascata, além do contador de login por e-mail; a conta demo é protegida. [Política de privacidade](https://fintrack-api-psi.vercel.app/privacidade) e [termos de uso](https://fintrack-api-psi.vercel.app/termos) servidos pela própria API
 - **Rate limiting**: login (10/min por IP e 30 a cada 15 min por e-mail), cadastro (5/h por IP) e importação (30/h por usuário), com resposta 429 e `Retry-After`
 - **Contas e transações**: CRUD com saldo calculado, filtros (período, conta, categoria, receita/despesa, busca) e paginação
 - **Importação de extratos**:
@@ -62,7 +63,7 @@ cd frontend && pip install -r requirements.txt && streamlit run app.py
 
 A URL da API vem de `FINTRACK_API_URL` (padrão: a API de produção). A interface tem os próprios testes (`frontend/tests`, com o `AppTest` do Streamlit e uma API falsa em memória), que rodam num job separado do CI.
 
-**Login com o Google na interface:** o Streamlit faz o fluxo OpenID Connect (`st.login`) e entrega o ID token para a API, que devolve o JWT dela. A configuração fica em `.streamlit/secrets.toml` (veja [`secrets.toml.example`](frontend/.streamlit/secrets.toml.example)); sem ela o botão não aparece.
+**Login com o Google na interface:** o Streamlit faz o fluxo OpenID Connect (`st.login`) e entrega o ID token para a API, que devolve o JWT dela. A configuração fica em `.streamlit/secrets.toml` (veja [`secrets.toml.example`](frontend/.streamlit/secrets.toml.example)); sem ela o botão não aparece. No Google Cloud, a tela de consentimento usa como página inicial a interface e, como política e termos, `/privacidade` e `/termos` da API (domínios autorizados: `lom-fintrack-api.streamlit.app` e `fintrack-api-psi.vercel.app`).
 
 **Deploy no Streamlit Community Cloud:** em [share.streamlit.io](https://share.streamlit.io), *Create app*, escolha este repositório, branch `main` e *Main file path* `frontend/app.py`. As dependências vêm de `frontend/requirements.txt`.
 
@@ -193,6 +194,7 @@ Os previews estão desativados (`ignoreCommand` em `vercel.json`): a validação
 | `RATE_LIMIT_ENABLED` | Liga ou desliga o rate limiting (padrão: true) |
 | `TRUST_PROXY_HEADERS` | Lê o IP do `X-Forwarded-For` (já ligado na Vercel) |
 | `GOOGLE_CLIENT_ID` | Client ID do OAuth do Google, o mesmo da interface. Sem ele, `POST /auth/google` responde 503 |
+| `DEMO_EMAIL` | E-mail da conta demo, criada pelo seed e protegida contra exclusão (padrão: demo@fintrack.dev) |
 
 ## Roadmap
 
@@ -212,6 +214,7 @@ Os previews estão desativados (`ignoreCommand` em `vercel.json`): a validação
 - [x] Login com o Google (API e interface)
 - [x] Planejamento mensal: contas, parcelas e valores a receber (migrado da planilha)
 - [x] Salário fixo com histórico de valores
+- [x] Exclusão de conta, política de privacidade e termos de uso
 
 ## Licença
 

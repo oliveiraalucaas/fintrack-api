@@ -1,14 +1,16 @@
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.google import GoogleIdentity
 from app.core.security import hash_password, verify_password
+from app.models.rate_limit import RateLimitBucket
 from app.models.user import User
 from app.schemas.user import UserCreate
+from app.services import rate_limit
 from app.services.categories import add_default_categories
 from app.services.categorization import add_default_rules
 
@@ -115,3 +117,19 @@ def login_with_google(db: Session, identity: GoogleIdentity) -> GoogleLoginResul
             raise InactiveUserError
         return result
     raise AssertionError("unreachable")  # pragma: no cover
+
+
+def delete_user(db: Session, user: User) -> None:
+    """Exclui a conta e tudo dela (contas, transações, planejamento... vão em cascata).
+
+    Apaga também o contador de tentativas de login por e-mail, a única outra tabela
+    que guarda o e-mail da pessoa. Tokens já emitidos param de valer porque o usuário
+    deixa de existir.
+    """
+    db.execute(
+        delete(RateLimitBucket).where(
+            RateLimitBucket.key == f"{rate_limit.LOGIN_PER_ACCOUNT.name}:{user.email}"
+        )
+    )
+    db.delete(user)
+    db.commit()

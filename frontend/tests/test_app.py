@@ -158,3 +158,47 @@ def test_link_to_a_page_while_logged_out_opens_it_after_login(fake_api: FakeApi)
     run(next(b for b in app.button if b.label == "Entrar com a conta demo").click())
 
     assert app.header[0].value == "Planejamento"
+
+
+def test_login_page_links_privacy_and_terms(fake_api: FakeApi) -> None:
+    app = run(AppTest.from_file(APP))
+
+    captions = " ".join(c.value for c in app.caption)
+    assert "/privacidade)" in captions
+    assert "/termos)" in captions
+
+
+def delete_section(app: AppTest) -> tuple[Any, Any]:
+    confirm = next(t for t in app.sidebar.text_input if t.key == "delete_confirm")
+    button = next(b for b in app.sidebar.button if b.label == "Excluir minha conta")
+    return confirm, button
+
+
+def test_delete_account_needs_confirmation_then_logs_out(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    fake_api.routes[("DELETE", "/users/me")] = httpx.Response(204)
+    app = logged_in(AppTest.from_file(APP))
+    app.session_state["user"] = {"id": 2, "email": "ana@example.com", "full_name": "Ana"}
+    run(app)
+
+    confirm, button = delete_section(app)
+    assert button.disabled  # sem digitar EXCLUIR não dá para clicar
+    run(confirm.input("excluir"))
+    _, button = delete_section(app)
+    assert not button.disabled
+    run(button.click())
+
+    assert ("DELETE", "/users/me") in [(c[0], c[1]) for c in fake_api.calls]
+    assert "token" not in app.session_state
+    assert app.success[0].value == "Sua conta e todos os dados foram excluídos."
+    assert any(b.label == "Entrar com a conta demo" for b in app.button)  # voltou ao login
+
+
+def test_demo_account_has_no_delete_button(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    app = run(logged_in(AppTest.from_file(APP)))
+
+    assert not any(b.label == "Excluir minha conta" for b in app.sidebar.button)
+    assert any("não pode ser excluída" in c.value for c in app.sidebar.caption)
