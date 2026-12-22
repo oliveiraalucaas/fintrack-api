@@ -32,6 +32,62 @@ BRL_AXIS = alt.Axis(labelExpr="replace(format(datum.value, ',.0f'), ',', '.')")
 st.set_page_config(page_title="FinTrack", page_icon="💰", layout="wide")
 
 
+# No celular (< 640 px) o Streamlit empilha as colunas, uma por linha: os cards de
+# indicadores ocupavam duas telas. Nos grupos de cards (containers com key "metrics-*")
+# as colunas ficam em pares e o valor usa uma fonte menor.
+MOBILE_CSS = """
+<style>
+@media (max-width: 640px) {
+  /* Todos os cards numa grade só de 2 por linha (cada linha de st.columns
+     quebraria sozinha em 2+1). */
+  [class*="st-key-metrics-"] {
+    flex-direction: row !important;
+    flex-wrap: wrap !important;
+    gap: 0.75rem 1rem !important;
+  }
+  [class*="st-key-metrics-"] > [data-testid="stLayoutWrapper"],
+  [class*="st-key-metrics-"] [data-testid="stHorizontalBlock"] {
+    display: contents !important;
+  }
+  [class*="st-key-metrics-"] [data-testid="stColumn"] {
+    flex: 0 0 calc(50% - 0.5rem) !important;
+    min-width: calc(50% - 0.5rem) !important;
+    width: calc(50% - 0.5rem) !important;
+  }
+  [class*="st-key-metrics-"] [data-testid="stMetricValue"] {
+    font-size: 1.45rem !important;
+  }
+}
+</style>
+"""
+
+# Coluna principal mais larga e o resto compacto: no celular, descrição, valor e status
+# aparecem sem precisar arrastar a tabela.
+MEDIUM = st.column_config.TextColumn(width="medium")
+SMALL = st.column_config.TextColumn(width="small")
+
+
+def metric_grid(key: str, items: list[tuple[str, str, str | None]], per_row: int) -> None:
+    """Cards de indicadores: `per_row` por linha no computador, dois por linha no celular."""
+    with st.container(key=f"metrics-{key}"):
+        for start in range(0, len(items), per_row):
+            columns = st.columns(per_row)
+            for column, (label, value, help_text) in zip(
+                columns, items[start : start + per_row], strict=False
+            ):
+                column.metric(label, value, help=help_text)
+
+
+def table(frame: pd.DataFrame, wide: str = "Descrição") -> None:
+    """Tabela com a coluna `wide` média e as outras pequenas."""
+    st.dataframe(
+        frame,
+        hide_index=True,
+        width="stretch",
+        column_config={c: (MEDIUM if c == wide else SMALL) for c in frame.columns},
+    )
+
+
 # ------------------------------------------------------------------ sessão
 
 
@@ -178,11 +234,16 @@ def dashboard() -> None:
     params = {"start_date": start, "end_date": end, "account_id": account_id}
     summary = call(api.get, "/reports/summary", **params)
 
-    cols = st.columns(4)
-    cols[0].metric("Receitas", brl(summary["income"]))
-    cols[1].metric("Despesas", brl(summary["expenses"]))
-    cols[2].metric("Saldo", brl(summary["net"]))
-    cols[3].metric("Taxa de poupança", percent(summary["savings_rate"]))
+    metric_grid(
+        "dash",
+        [
+            ("Receitas", brl(summary["income"]), None),
+            ("Despesas", brl(summary["expenses"]), None),
+            ("Saldo", brl(summary["net"]), None),
+            ("Taxa de poupança", percent(summary["savings_rate"]), None),
+        ],
+        per_row=4,
+    )
 
     left, right = st.columns(2, gap="large")
     with left:
@@ -254,20 +315,14 @@ def dashboard() -> None:
         if top.empty:
             st.info("Nenhuma despesa no período.")
         else:
-            st.dataframe(
+            table(
                 pd.DataFrame(
                     {
-                        "Data": pd.to_datetime(top["date"]).dt.strftime("%d/%m"),
                         "Descrição": top["description"],
                         "Valor": top["amount"].map(brl),
+                        "Data": pd.to_datetime(top["date"]).dt.strftime("%d/%m"),
                     }
-                ),
-                hide_index=True,
-                width="stretch",
-                column_config={
-                    "Data": st.column_config.TextColumn(width="small"),
-                    "Valor": st.column_config.TextColumn(width="small"),
-                },
+                )
             )
 
 
@@ -299,19 +354,17 @@ def transactions_page() -> None:
     names = categories()
     account_names = {a["id"]: a["name"] for a in accounts()}
     frame = pd.DataFrame(result["items"])
-    st.dataframe(
+    table(
         pd.DataFrame(
             {
-                "Data": pd.to_datetime(frame["date"]).dt.strftime("%d/%m/%Y"),
                 "Descrição": frame["description"],
+                "Valor": frame["amount"].map(brl),
+                "Data": pd.to_datetime(frame["date"]).dt.strftime("%d/%m/%Y"),
                 "Categoria": frame["category_id"].map(names).fillna("Sem categoria"),
                 "Origem": frame["categorized_by"].map({"rule": "regra", "manual": "manual"}),
                 "Conta": frame["account_id"].map(account_names),
-                "Valor": frame["amount"].map(brl),
             }
-        ),
-        hide_index=True,
-        width="stretch",
+        )
     )
 
 
@@ -332,10 +385,15 @@ def import_page() -> None:
         result = call(
             client().upload_statement, by_name[account], uploaded.name, uploaded.getvalue()
         )
-        cols = st.columns(3)
-        cols[0].metric("Importadas", result["imported_count"])
-        cols[1].metric("Já existiam", result["duplicate_count"])
-        cols[2].metric("Com erro", result["error_count"])
+        metric_grid(
+            "import",
+            [
+                ("Importadas", str(result["imported_count"]), None),
+                ("Já existiam", str(result["duplicate_count"]), None),
+                ("Com erro", str(result["error_count"]), None),
+            ],
+            per_row=3,
+        )
         if result["errors"]:
             st.dataframe(pd.DataFrame(result["errors"]), hide_index=True)
 
@@ -465,20 +523,28 @@ def entry_label(entry: dict[str, Any]) -> str:
 
 
 def entries_frame(entries: list[dict[str, Any]], receivable: bool = False) -> pd.DataFrame:
+    """O que importa primeiro (cabe na tela do celular); os detalhes depois."""
     rows = []
     for e in entries:
-        row = {
-            "Descrição": e["description"],
-            "Pessoa": e.get("person") or "",
-            "Parcela": e.get("installment_label") or "",
-            "Vencimento": dt.date.fromisoformat(e["due_date"]).strftime("%d/%m"),
-        }
+        due = dt.date.fromisoformat(e["due_date"]).strftime("%d/%m")
         if receivable:
-            row["Valor"] = brl(e["expected_amount"])
+            row = {
+                "Pessoa": e.get("person") or "",
+                "Valor": brl(e["expected_amount"]),
+                "Parcela": e.get("installment_label") or "",
+                "Descrição": e["description"],
+                "Vencimento": due,
+            }
         else:
-            row["Previsto"] = brl(e["expected_amount"])
-            row["Real"] = brl(e["actual_amount"]) if e["actual_amount"] else ""
-            row["Status"] = STATUS_TEXT[e["status"]]
+            row = {
+                "Descrição": e["description"],
+                "Valor": brl(e["actual_amount"] or e["expected_amount"]),
+                "Status": STATUS_TEXT[e["status"]],
+                "Vencimento": due,
+                "Parcela": e.get("installment_label") or "",
+                "Pessoa": e.get("person") or "",
+                "Previsto": brl(e["expected_amount"]),
+            }
         rows.append(row)
     return pd.DataFrame(rows)
 
@@ -498,26 +564,30 @@ def planning_page() -> None:
     )
     data = call(api.get, "/planning/summary", month=month)
 
-    row1 = st.columns(3)
-    row1[0].metric(
-        "Entradas do mês",
-        brl(data["total_income"]),
-        help=f"Inclui o salário fixo de {brl(data['salary'])}",
+    metric_grid(
+        "plan",
+        [
+            (
+                "Entradas do mês",
+                brl(data["total_income"]),
+                f"Inclui o salário fixo de {brl(data['salary'])}",
+            ),
+            (
+                "Renda total",
+                brl(data["total_with_receivables"]),
+                "Entradas + a receber de terceiros",
+            ),
+            ("Despesas do mês", brl(data["expenses_total"]), None),
+            ("Saldo atual", brl(data["current_balance"]), "Entradas - despesas"),
+            (
+                "Previsão de sobra",
+                brl(data["forecast_surplus"]),
+                "Renda total menos todas as contas previstas",
+            ),
+            ("A receber de terceiros", brl(data["receivables_total"]), None),
+        ],
+        per_row=3,
     )
-    row1[1].metric(
-        "Renda total",
-        brl(data["total_with_receivables"]),
-        help="Entradas + a receber de terceiros",
-    )
-    row1[2].metric("Despesas do mês", brl(data["expenses_total"]))
-    row2 = st.columns(3)
-    row2[0].metric("Saldo atual", brl(data["current_balance"]), help="Entradas - despesas")
-    row2[1].metric(
-        "Previsão de sobra",
-        brl(data["forecast_surplus"]),
-        help="Renda total menos todas as contas previstas",
-    )
-    row2[2].metric("A receber de terceiros", brl(data["receivables_total"]))
     st.caption(
         f"{percent(data['committed_percentage'])} da renda total comprometida · "
         f"{brl(data['expenses_pending'])} em contas ainda pendentes"
@@ -529,7 +599,7 @@ def planning_page() -> None:
     if not data["expenses"]:
         st.info("Nenhuma despesa lançada neste mês.")
     else:
-        st.dataframe(entries_frame(data["expenses"]), hide_index=True, width="stretch")
+        table(entries_frame(data["expenses"]))
         with st.form("plan-status"):
             st.markdown("**Alterar status**")
             by_label = {entry_label(e): e for e in data["expenses"]}
@@ -554,11 +624,7 @@ def planning_page() -> None:
         if not data["receivables"]:
             st.info("Nenhum valor pendente.")
         else:
-            st.dataframe(
-                entries_frame(data["receivables"], receivable=True),
-                hide_index=True,
-                width="stretch",
-            )
+            table(entries_frame(data["receivables"], receivable=True), wide="Descrição")
             with st.form("plan-received"):
                 by_label = {entry_label(r): r for r in data["receivables"]}
                 chosen = st.selectbox("Valor a receber", list(by_label))
@@ -727,27 +793,44 @@ def receivable_form() -> None:
             st.rerun()
 
 
+# título -> (página, caminho na URL, ícone)
 PAGES = {
-    "Painel": dashboard,
-    "Planejamento": planning_page,
-    "Transações": transactions_page,
-    "Importar extrato": import_page,
-    "Regras": rules_page,
-    "Exportar": export_page,
+    "Painel": (dashboard, "painel", ":material/dashboard:"),
+    "Planejamento": (planning_page, "planejamento", ":material/event_note:"),
+    "Transações": (transactions_page, "transacoes", ":material/receipt_long:"),
+    "Importar extrato": (import_page, "importar", ":material/upload_file:"),
+    "Regras": (rules_page, "regras", ":material/rule:"),
+    "Exportar": (export_page, "exportar", ":material/download:"),
 }
 
 
 def main() -> None:
+    st.markdown(MOBILE_CSS, unsafe_allow_html=True)
     google_session()
     if not st.session_state.get("token"):
-        login_page()
+        # Os endereços das páginas também existem deslogado (mostrando o login):
+        # um link para /planejamento abre o login e, depois de entrar, a página
+        # pedida, em vez do aviso "Page not found".
+        login = st.Page(login_page, title="Entrar", url_path="entrar", default=True)
+        protected = [
+            st.Page(login_page, title=title, url_path=path)
+            for title, (_fn, path, _icon) in PAGES.items()
+        ]
+        st.navigation([login, *protected], position="hidden").run()
         return
+    # Menu no topo: no celular vira um botão que fecha sozinho depois da escolha
+    # (o menu lateral ficava aberto cobrindo a página).
+    page = st.navigation(
+        [
+            st.Page(fn, title=title, url_path=path, icon=icon, default=index == 0)
+            for index, (title, (fn, path, icon)) in enumerate(PAGES.items())
+        ],
+        position="top",
+    )
     user = st.session_state.get("user", {})
     with st.sidebar:
         st.title("FinTrack")
         st.caption(f"Olá, {user.get('full_name', '')}")
-        page = st.radio("Navegação", list(PAGES), label_visibility="collapsed")
-        st.divider()
         if st.button("Sair", width="stretch"):
             via_google = st.session_state.get("via_google")
             st.session_state.clear()
@@ -757,7 +840,7 @@ def main() -> None:
         st.caption("[Documentação da API](https://fintrack-api-psi.vercel.app/docs)")
     if notice := st.session_state.pop("notice", None):
         st.success(notice)
-    PAGES[page]()
+    page.run()
 
 
 main()

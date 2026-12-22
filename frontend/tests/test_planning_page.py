@@ -1,18 +1,19 @@
 import datetime as dt
+import json
 from collections.abc import Callable
 from typing import Any
 
 from streamlit.testing.v1 import AppTest
 
 from tests.conftest import APP, FakeApi
-from tests.test_app import run
+from tests.test_app import open_page, run
 
 ENTRY = {"id": 99, "status": "paid", "description": "x", "expected_amount": "1.00"}
 
 
 def open_planning(fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]) -> AppTest:
     app = run(logged_in(AppTest.from_file(APP)))
-    return run(app.sidebar.radio[0].set_value("Planejamento"))
+    return open_page(app, "Planejamento")
 
 
 def calls(fake_api: FakeApi, method: str, prefix: str) -> list[tuple[str, str, dict[str, Any]]]:
@@ -35,9 +36,17 @@ def test_planning_shows_spreadsheet_cards(
     }
     assert any("39,7% da renda total comprometida" in c.value for c in app.caption)
     expenses = app.dataframe[0].value
+    # o que importa primeiro, para caber na tela do celular
+    assert list(expenses.columns)[:3] == ["Descrição", "Valor", "Status"]
+    assert list(expenses["Valor"]) == ["R$ 1.800,00", "R$ 416,50"]  # real, ou o previsto
     assert list(expenses["Parcela"]) == ["", "4/12"]
     assert list(expenses["Status"]) == ["Pago", "Pendente"]
-    assert list(app.dataframe[1].value["Pessoa"]) == ["Bruno"]
+    widths = {k: v.get("width") for k, v in json.loads(app.dataframe[0].proto.columns).items()}
+    assert widths["Descrição"] == "medium"
+    assert widths["Valor"] == widths["Status"] == widths["Previsto"] == "small"
+    receivables = app.dataframe[1].value
+    assert list(receivables.columns)[:2] == ["Pessoa", "Valor"]
+    assert list(receivables["Pessoa"]) == ["Bruno"]
     assert not app.error
 
 
