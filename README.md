@@ -144,6 +144,7 @@ tests/                # pytest num Postgres real
 | Workspace de outra pessoa: 404, não 403 | Quem não é membro nem fica sabendo que o workspace existe |
 | Índices únicos parciais: um dono por workspace e um workspace padrão por pessoa | A regra vale também no banco, mesmo numa corrida entre requisições |
 | Papéis em hierarquia: só se convida, promove ou remove quem fica **abaixo** de você | Um admin não cria outro admin nem tira o dono; a posse só muda por transferência |
+| Toda conta sempre tem um workspace: quem fica sem nenhum (excluiu o último, saiu ou foi removido) ganha um "Pessoal" novo, vazio | As rotas sem `X-Workspace-Id` e a interface sempre têm um workspace padrão para abrir |
 | Convite: token aleatório no link, só o **hash SHA-256** no banco, enviado no corpo do `POST` (não na URL) | Quem lê o banco ou os logs de acesso não consegue usar o convite |
 | Convite preso ao e-mail, de uso único (apagado com `DELETE ... RETURNING`) e com validade de 7 dias | Um link vazado não serve para outra conta, e dois aceites ao mesmo tempo não passam os dois |
 
