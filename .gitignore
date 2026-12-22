@@ -17,3 +17,4 @@ htmlcov/
 .vercel
 .env*
 !.env.example
+**/.streamlit/secrets.toml

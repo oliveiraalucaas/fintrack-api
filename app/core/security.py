@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import jwt
@@ -31,8 +32,14 @@ def create_access_token(subject: str, expires_delta: timedelta | None = None) ->
     return jwt.encode(payload, settings.secret_key, algorithm=settings.jwt_algorithm)
 
 
-def decode_access_token(token: str) -> str | None:
-    """Devolve o `sub` do token, ou None se ele for inválido, expirado ou de outro tipo."""
+@dataclass(frozen=True)
+class AccessTokenClaims:
+    subject: str
+    issued_at: int  # segundos desde a época
+
+
+def decode_access_token(token: str) -> AccessTokenClaims | None:
+    """Devolve `sub` e `iat` do token, ou None se ele for inválido, expirado ou de outro tipo."""
     settings = get_settings()
     try:
         payload = jwt.decode(
@@ -46,4 +53,7 @@ def decode_access_token(token: str) -> str | None:
     if payload.get("type") != "access":
         return None
     subject = payload.get("sub")
-    return subject if isinstance(subject, str) else None
+    issued_at = payload.get("iat")
+    if not isinstance(subject, str) or not isinstance(issued_at, int):
+        return None
+    return AccessTokenClaims(subject=subject, issued_at=issued_at)
