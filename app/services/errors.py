@@ -28,3 +28,9 @@ class RateLimitedError(DomainError):
     def __init__(self, retry_after: int) -> None:
         super().__init__(f"muitas tentativas; tente novamente em {retry_after} s")
         self.retry_after = retry_after
+
+
+class ForbiddenError(DomainError):
+    """A pessoa participa do workspace, mas o papel dela não permite a ação."""
+
+    status_code = 403

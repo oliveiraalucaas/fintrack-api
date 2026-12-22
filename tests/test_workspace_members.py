@@ -1,0 +1,605 @@
+"""Membros e convites: convidar, aceitar, mudar papel, remover, sair e passar a posse."""
+
+import datetime as dt
+from collections.abc import Callable
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.security import create_access_token
+from app.models.enums import WorkspaceRole
+from app.models.user import User
+from app.models.workspace import Workspace, WorkspaceInvite, WorkspaceMember
+from app.services import rate_limit as rate_limits
+from app.services import workspaces
+from tests.conftest import workspace_of
+
+
+def h(user: User, workspace_id: int | None = None) -> dict[str, str]:
+    headers = {"Authorization": f"Bearer {create_access_token(str(user.id))}"}
+    if workspace_id is not None:
+        headers["X-Workspace-Id"] = str(workspace_id)
+    return headers
+
+
+@pytest.fixture
+def ana(make_user: Callable[..., User]) -> User:
+    return make_user()
+
+
+@pytest.fixture
+def bruno(make_user: Callable[..., User]) -> User:
+    return make_user(email="bruno@example.com", full_name="Bruno Costa")
+
+
+@pytest.fixture
+def carla(make_user: Callable[..., User]) -> User:
+    return make_user(email="carla@example.com", full_name="Carla Dias")
+
+
+@pytest.fixture
+def casa(client: TestClient, ana: User) -> int:
+    """Workspace "Casa" da Ana, para dividir."""
+    return int(client.post("/workspaces", json={"name": "Casa"}, headers=h(ana)).json()["id"])
+
+
+def invite(
+    client: TestClient, actor: User, workspace_id: int, email: str, role: str = "editor"
+) -> dict[str, object]:
+    response = client.post(
+        f"/workspaces/{workspace_id}/invites",
+        json={"email": email, "role": role},
+        headers=h(actor),
+    )
+    assert response.status_code == 201, response.text
+    body: dict[str, object] = response.json()
+    return body
+
+
+def accept(client: TestClient, user: User, token: object) -> int:
+    response = client.post("/invites/accept", json={"token": token}, headers=h(user))
+    return response.status_code
+
+
+def join(
+    client: TestClient, owner: User, workspace_id: int, user: User, role: str = "editor"
+) -> None:
+    created = invite(client, owner, workspace_id, user.email, role)
+    assert accept(client, user, created["token"]) == 200
+
+
+def role_of(db: Session, workspace_id: int, user: User) -> WorkspaceRole | None:
+    db.expire_all()
+    member = db.get(WorkspaceMember, (workspace_id, user.id))
+    return member.role if member else None
+
+
+# --- convites --------------------------------------------------------------------------
+
+
+def test_invite_flow(client: TestClient, db: Session, ana: User, bruno: User, casa: int) -> None:
+    created = invite(client, ana, casa, "  Bruno@Example.com ")
+    assert created["email"] == "bruno@example.com"
+    assert created["role"] == "editor"
+    assert created["invited_by_name"] == "Ana Souza"
+
+    preview = client.post("/invites/preview", json={"token": created["token"]}, headers=h(bruno))
+    assert preview.status_code == 200
+    assert preview.json()["workspace_name"] == "Casa"
+    assert preview.json()["invited_by_name"] == "Ana Souza"
+
+    accepted = client.post("/invites/accept", json={"token": created["token"]}, headers=h(bruno))
+    assert accepted.status_code == 200
+    assert accepted.json() == {**accepted.json(), "id": casa, "name": "Casa", "role": "editor"}
+    assert accepted.json()["is_default"] is False  # o padrão dele continua o pessoal
+
+    members = client.get(f"/workspaces/{casa}/members", headers=h(bruno)).json()
+    assert [(m["full_name"], m["role"]) for m in members] == [
+        ("Ana Souza", "owner"),
+        ("Bruno Costa", "editor"),
+    ]
+    # o convite vale uma vez só
+    assert accept(client, bruno, created["token"]) == 404
+    assert client.get(f"/workspaces/{casa}/invites", headers=h(ana)).json() == []
+
+
+def test_member_works_inside_the_shared_workspace(
+    client: TestClient, ana: User, bruno: User, casa: int
+) -> None:
+    join(client, ana, casa, bruno)
+    account = {"name": "Conjunta", "type": "checking"}
+
+    assert client.post("/accounts", json=account, headers=h(bruno, casa)).status_code == 201
+    assert [a["name"] for a in client.get("/accounts", headers=h(ana, casa)).json()] == ["Conjunta"]
+
+
+def test_token_is_stored_only_as_hash(
+    db: Session, client: TestClient, ana: User, casa: int
+) -> None:
+    created = invite(client, ana, casa, "bruno@example.com")
+
+    [row] = db.scalars(select(WorkspaceInvite)).all()
+    assert row.token_hash != created["token"]
+    assert row.token_hash == workspaces.hash_token(str(created["token"]))
+    assert len(str(created["token"])) >= 40
+    assert "token" not in client.get(f"/workspaces/{casa}/invites", headers=h(ana)).json()[0]
+
+
+def test_invite_only_works_for_the_invited_email(
+    client: TestClient, ana: User, bruno: User, carla: User, casa: int
+) -> None:
+    created = invite(client, ana, casa, "bruno@example.com")
+
+    for path in ("/invites/preview", "/invites/accept"):
+        response = client.post(path, json={"token": created["token"]}, headers=h(carla))
+        assert response.status_code == 403, path
+        assert "outro e-mail" in response.json()["detail"]
+    # a tentativa da Carla não queima o convite do Bruno
+    assert accept(client, bruno, created["token"]) == 200
+
+
+def test_expired_invite_is_rejected_and_purged(
+    client: TestClient, db: Session, ana: User, bruno: User, casa: int
+) -> None:
+    created = invite(client, ana, casa, "bruno@example.com")
+    row = db.scalars(select(WorkspaceInvite)).one()
+    row.expires_at = dt.datetime.now(dt.UTC) - dt.timedelta(seconds=1)
+    db.commit()
+
+    assert accept(client, bruno, created["token"]) == 404
+    assert client.get(f"/workspaces/{casa}/invites", headers=h(ana)).json() == []
+    assert db.scalars(select(WorkspaceInvite)).first() is None
+
+
+def test_invite_lasts_seven_days(client: TestClient, ana: User, casa: int) -> None:
+    before = dt.datetime.now(dt.UTC)
+    created = invite(client, ana, casa, "bruno@example.com")
+
+    expires_at = dt.datetime.fromisoformat(str(created["expires_at"]))
+    assert dt.timedelta(days=7) <= expires_at - before < dt.timedelta(days=7, minutes=1)
+
+
+def test_unknown_token_is_not_found(client: TestClient, bruno: User) -> None:
+    response = client.post("/invites/accept", json={"token": "x" * 43}, headers=h(bruno))
+    assert response.status_code == 404
+    assert response.json()["detail"] == "convite inválido ou expirado"
+
+
+def test_invite_needs_login(client: TestClient) -> None:
+    assert client.post("/invites/accept", json={"token": "x" * 43}).status_code == 401
+
+
+def test_revoked_invite_stops_working(
+    client: TestClient, ana: User, bruno: User, casa: int
+) -> None:
+    created = invite(client, ana, casa, "bruno@example.com")
+
+    revoked = client.delete(f"/workspaces/{casa}/invites/{created['id']}", headers=h(ana))
+
+    assert revoked.status_code == 204
+    assert accept(client, bruno, created["token"]) == 404
+    again = client.delete(f"/workspaces/{casa}/invites/{created['id']}", headers=h(ana))
+    assert again.status_code == 404
+
+
+def test_new_invite_for_same_email_replaces_the_old_link(
+    client: TestClient, ana: User, bruno: User, casa: int
+) -> None:
+    old = invite(client, ana, casa, "bruno@example.com", "viewer")
+    new = invite(client, ana, casa, "bruno@example.com", "editor")
+
+    assert len(client.get(f"/workspaces/{casa}/invites", headers=h(ana)).json()) == 1
+    assert accept(client, bruno, old["token"]) == 404
+    assert accept(client, bruno, new["token"]) == 200
+
+
+def test_cannot_invite_someone_already_inside(
+    client: TestClient, ana: User, bruno: User, casa: int
+) -> None:
+    join(client, ana, casa, bruno)
+
+    response = client.post(
+        f"/workspaces/{casa}/invites", json={"email": "BRUNO@example.com"}, headers=h(ana)
+    )
+
+    assert response.status_code == 409
+
+
+def test_pending_invites_are_limited(client: TestClient, ana: User, casa: int) -> None:
+    for number in range(workspaces.MAX_PENDING_INVITES):
+        invite(client, ana, casa, f"pessoa{number}@example.com")
+
+    response = client.post(
+        f"/workspaces/{casa}/invites", json={"email": "mais@example.com"}, headers=h(ana)
+    )
+
+    assert response.status_code == 409
+
+
+@pytest.mark.parametrize(
+    ("inviter_role", "invited_role", "status"),
+    [
+        ("owner", "admin", 201),
+        ("owner", "viewer", 201),
+        ("admin", "editor", 201),
+        ("admin", "admin", 403),  # admin não cria outro admin
+        ("editor", "viewer", 403),  # editor não convida
+        ("viewer", "viewer", 403),
+    ],
+)
+def test_who_can_invite_whom(
+    client: TestClient,
+    ana: User,
+    bruno: User,
+    casa: int,
+    inviter_role: str,
+    invited_role: str,
+    status: int,
+) -> None:
+    inviter = ana
+    if inviter_role != "owner":
+        join(client, ana, casa, bruno, inviter_role)
+        inviter = bruno
+
+    response = client.post(
+        f"/workspaces/{casa}/invites",
+        json={"email": "nova@example.com", "role": invited_role},
+        headers=h(inviter),
+    )
+
+    assert response.status_code == status, response.text
+
+
+def test_nobody_is_invited_as_owner(client: TestClient, ana: User, casa: int) -> None:
+    response = client.post(
+        f"/workspaces/{casa}/invites",
+        json={"email": "nova@example.com", "role": "owner"},
+        headers=h(ana),
+    )
+    assert response.status_code == 422
+
+
+def test_only_admins_see_and_revoke_invites(
+    client: TestClient, ana: User, bruno: User, casa: int
+) -> None:
+    created = invite(client, ana, casa, "carla@example.com")
+    join(client, ana, casa, bruno, "editor")
+
+    assert client.get(f"/workspaces/{casa}/invites", headers=h(bruno)).status_code == 403
+    revoke = client.delete(f"/workspaces/{casa}/invites/{created['id']}", headers=h(bruno))
+    assert revoke.status_code == 403
+
+
+def test_non_member_gets_not_found_everywhere(
+    client: TestClient, ana: User, carla: User, casa: int
+) -> None:
+    for method, path in [
+        ("GET", f"/workspaces/{casa}/members"),
+        ("GET", f"/workspaces/{casa}/invites"),
+        ("POST", f"/workspaces/{casa}/invites"),
+        ("PUT", f"/workspaces/{casa}/default"),
+        ("DELETE", f"/workspaces/{casa}"),
+        ("DELETE", f"/workspaces/{casa}/members/{ana.id}"),
+    ]:
+        response = client.request(method, path, headers=h(carla), json={"email": "x@x.com"})
+        assert response.status_code == 404, (method, path)
+
+
+# --- papéis ----------------------------------------------------------------------------
+
+
+def test_owner_promotes_and_demotes(
+    client: TestClient, db: Session, ana: User, bruno: User, casa: int
+) -> None:
+    join(client, ana, casa, bruno, "viewer")
+
+    promoted = client.patch(
+        f"/workspaces/{casa}/members/{bruno.id}", json={"role": "admin"}, headers=h(ana)
+    )
+
+    assert promoted.status_code == 200
+    assert promoted.json()["role"] == "admin"
+    assert role_of(db, casa, bruno) == WorkspaceRole.ADMIN
+
+
+@pytest.mark.parametrize(
+    ("target_role", "new_role", "status"),
+    [
+        ("editor", "viewer", 200),
+        ("viewer", "editor", 200),
+        ("editor", "admin", 403),  # admin não promove a admin
+        ("admin", "viewer", 403),  # nem mexe em outro admin
+    ],
+)
+def test_admin_changes_only_roles_below(
+    client: TestClient,
+    ana: User,
+    bruno: User,
+    carla: User,
+    casa: int,
+    target_role: str,
+    new_role: str,
+    status: int,
+) -> None:
+    join(client, ana, casa, bruno, "admin")
+    join(client, ana, casa, carla, target_role)
+
+    response = client.patch(
+        f"/workspaces/{casa}/members/{carla.id}", json={"role": new_role}, headers=h(bruno)
+    )
+
+    assert response.status_code == status, response.text
+
+
+def test_owner_role_only_changes_by_transfer(
+    client: TestClient, ana: User, bruno: User, casa: int
+) -> None:
+    join(client, ana, casa, bruno, "admin")
+
+    to_owner = client.patch(
+        f"/workspaces/{casa}/members/{bruno.id}", json={"role": "owner"}, headers=h(ana)
+    )
+    demote_owner = client.patch(
+        f"/workspaces/{casa}/members/{ana.id}", json={"role": "viewer"}, headers=h(ana)
+    )
+
+    assert to_owner.status_code == 422
+    assert demote_owner.status_code == 409
+
+
+def test_editor_cannot_change_roles(
+    client: TestClient, ana: User, bruno: User, carla: User, casa: int
+) -> None:
+    join(client, ana, casa, bruno, "editor")
+    join(client, ana, casa, carla, "viewer")
+
+    response = client.patch(
+        f"/workspaces/{casa}/members/{carla.id}", json={"role": "editor"}, headers=h(bruno)
+    )
+
+    assert response.status_code == 403
+
+
+def test_changing_unknown_member_is_not_found(client: TestClient, ana: User, casa: int) -> None:
+    response = client.patch(
+        f"/workspaces/{casa}/members/999999", json={"role": "viewer"}, headers=h(ana)
+    )
+    assert response.status_code == 404
+
+
+# --- remover e sair --------------------------------------------------------------------
+
+
+def test_admin_removes_member_who_loses_access(
+    client: TestClient, db: Session, ana: User, bruno: User, carla: User, casa: int
+) -> None:
+    join(client, ana, casa, bruno, "admin")
+    join(client, ana, casa, carla, "editor")
+
+    removed = client.delete(f"/workspaces/{casa}/members/{carla.id}", headers=h(bruno))
+
+    assert removed.status_code == 204
+    assert role_of(db, casa, carla) is None
+    assert client.get("/accounts", headers=h(carla, casa)).status_code == 404
+
+
+@pytest.mark.parametrize(("actor_role", "target_role"), [("editor", "viewer"), ("admin", "admin")])
+def test_cannot_remove_equal_or_above(
+    client: TestClient,
+    ana: User,
+    bruno: User,
+    carla: User,
+    casa: int,
+    actor_role: str,
+    target_role: str,
+) -> None:
+    join(client, ana, casa, bruno, actor_role)
+    join(client, ana, casa, carla, target_role)
+
+    response = client.delete(f"/workspaces/{casa}/members/{carla.id}", headers=h(bruno))
+
+    assert response.status_code == 403
+
+
+def test_nobody_removes_the_owner(client: TestClient, ana: User, bruno: User, casa: int) -> None:
+    join(client, ana, casa, bruno, "admin")
+    assert (
+        client.delete(f"/workspaces/{casa}/members/{ana.id}", headers=h(bruno)).status_code == 403
+    )
+
+
+def test_member_can_leave(
+    client: TestClient, db: Session, ana: User, bruno: User, casa: int
+) -> None:
+    join(client, ana, casa, bruno, "viewer")
+
+    response = client.delete(f"/workspaces/{casa}/members/{bruno.id}", headers=h(bruno))
+
+    assert response.status_code == 204
+    assert role_of(db, casa, bruno) is None
+
+
+def test_owner_cannot_leave(client: TestClient, ana: User, casa: int) -> None:
+    response = client.delete(f"/workspaces/{casa}/members/{ana.id}", headers=h(ana))
+    assert response.status_code == 409
+    assert "transfira a posse" in response.json()["detail"]
+
+
+def test_leaving_the_default_workspace_falls_back_to_own(
+    client: TestClient, db: Session, ana: User, bruno: User, casa: int
+) -> None:
+    join(client, ana, casa, bruno)
+    assert client.put(f"/workspaces/{casa}/default", headers=h(bruno)).status_code == 200
+    assert client.get("/workspaces", headers=h(bruno)).json()[0]["id"] == casa
+
+    client.delete(f"/workspaces/{casa}/members/{bruno.id}", headers=h(bruno))
+
+    [only] = client.get("/workspaces", headers=h(bruno)).json()
+    assert (only["id"], only["is_default"]) == (workspace_of(db, bruno), True)
+    assert client.get("/accounts", headers=h(bruno)).status_code == 200
+
+
+# --- padrão, posse e exclusão do workspace --------------------------------------------
+
+
+def test_default_workspace_is_used_without_header(client: TestClient, ana: User, casa: int) -> None:
+    account = {"name": "Só da Casa", "type": "checking"}
+    client.post("/accounts", json=account, headers=h(ana, casa))
+
+    response = client.put(f"/workspaces/{casa}/default", headers=h(ana))
+
+    assert response.status_code == 200
+    assert response.json()["is_default"] is True
+    assert [a["name"] for a in client.get("/accounts", headers=h(ana)).json()] == ["Só da Casa"]
+    defaults = [w["is_default"] for w in client.get("/workspaces", headers=h(ana)).json()]
+    assert defaults == [True, False]
+
+
+def test_transfer_ownership(
+    client: TestClient, db: Session, ana: User, bruno: User, casa: int
+) -> None:
+    join(client, ana, casa, bruno, "viewer")
+
+    response = client.post(
+        f"/workspaces/{casa}/transfer", json={"user_id": bruno.id}, headers=h(ana)
+    )
+
+    assert response.status_code == 200
+    assert response.json()["role"] == "admin"  # quem passou a posse fica como admin
+    assert role_of(db, casa, bruno) == WorkspaceRole.OWNER
+    assert role_of(db, casa, ana) == WorkspaceRole.ADMIN
+    # agora a Ana pode sair, e o Bruno não
+    assert (
+        client.delete(f"/workspaces/{casa}/members/{bruno.id}", headers=h(bruno)).status_code == 409
+    )
+    assert client.delete(f"/workspaces/{casa}/members/{ana.id}", headers=h(ana)).status_code == 204
+
+
+@pytest.mark.parametrize(("target", "status"), [("self", 409), ("stranger", 404)])
+def test_transfer_needs_another_member(
+    client: TestClient, ana: User, carla: User, casa: int, target: str, status: int
+) -> None:
+    user_id = ana.id if target == "self" else carla.id
+    response = client.post(
+        f"/workspaces/{casa}/transfer", json={"user_id": user_id}, headers=h(ana)
+    )
+    assert response.status_code == status
+
+
+def test_only_owner_transfers_and_deletes(
+    client: TestClient, ana: User, bruno: User, casa: int
+) -> None:
+    join(client, ana, casa, bruno, "admin")
+
+    transfer = client.post(
+        f"/workspaces/{casa}/transfer", json={"user_id": bruno.id}, headers=h(bruno)
+    )
+    delete = client.delete(f"/workspaces/{casa}", headers=h(bruno))
+
+    assert transfer.status_code == 403
+    assert delete.status_code == 403
+
+
+def test_delete_workspace_removes_its_data(
+    client: TestClient, db: Session, ana: User, bruno: User, casa: int
+) -> None:
+    join(client, ana, casa, bruno)
+    client.put(f"/workspaces/{casa}/default", headers=h(bruno))
+    client.post("/accounts", json={"name": "Conjunta", "type": "checking"}, headers=h(ana, casa))
+
+    response = client.delete(f"/workspaces/{casa}", headers=h(ana))
+
+    assert response.status_code == 204
+    db.expire_all()
+    assert db.get(Workspace, casa) is None
+    # o Bruno tinha a Casa como padrão: volta para o pessoal
+    [only] = client.get("/workspaces", headers=h(bruno)).json()
+    assert (only["id"], only["is_default"]) == (workspace_of(db, bruno), True)
+
+
+def test_new_workspace_becomes_default_when_there_is_none(
+    client: TestClient, db: Session, ana: User
+) -> None:
+    db.get_one(WorkspaceMember, (workspace_of(db, ana), ana.id)).is_default = False
+    db.commit()
+
+    created = client.post("/workspaces", json={"name": "Novo"}, headers=h(ana)).json()
+
+    assert created["is_default"] is True
+
+
+# --- excluir a conta -------------------------------------------------------------------
+
+
+def test_owner_with_members_cannot_delete_account(
+    client: TestClient, db: Session, ana: User, bruno: User, casa: int
+) -> None:
+    join(client, ana, casa, bruno)
+
+    blocked = client.delete("/users/me", headers=h(ana))
+
+    assert blocked.status_code == 409
+    assert "Casa" in blocked.json()["detail"]
+    db.expire_all()
+    assert db.get(User, ana.id) is not None
+
+    client.delete(f"/workspaces/{casa}/members/{bruno.id}", headers=h(ana))
+    assert client.delete("/users/me", headers=h(ana)).status_code == 204
+
+
+def test_member_deleting_account_leaves_and_keeps_owner_data(
+    client: TestClient, db: Session, ana: User, bruno: User, casa: int
+) -> None:
+    join(client, ana, casa, bruno)
+
+    assert client.delete("/users/me", headers=h(bruno)).status_code == 204
+
+    db.expire_all()
+    assert db.get(Workspace, casa) is not None
+    members = client.get(f"/workspaces/{casa}/members", headers=h(ana)).json()
+    assert [m["full_name"] for m in members] == ["Ana Souza"]
+
+
+def test_invite_survives_inviter_deleting_account(
+    client: TestClient, db: Session, ana: User, bruno: User, carla: User, casa: int
+) -> None:
+    """Quem convidou pode sair; o convite continua valendo, sem o nome de quem convidou."""
+    join(client, ana, casa, bruno, "admin")
+    created = invite(client, bruno, casa, "carla@example.com")
+    assert client.delete("/users/me", headers=h(bruno)).status_code == 204
+
+    preview = client.post("/invites/preview", json={"token": created["token"]}, headers=h(carla))
+
+    assert preview.status_code == 200
+    assert preview.json()["invited_by_name"] is None
+    assert accept(client, carla, created["token"]) == 200
+
+
+def test_accepting_when_already_inside_uses_up_the_invite(
+    client: TestClient, db: Session, ana: User, bruno: User, casa: int
+) -> None:
+    """Se a pessoa já entrou por outro caminho, o convite é gasto e a resposta é 409."""
+    created = invite(client, ana, casa, "bruno@example.com")
+    db.add(WorkspaceMember(workspace_id=casa, user_id=bruno.id, role=WorkspaceRole.VIEWER))
+    db.commit()
+
+    assert accept(client, bruno, created["token"]) == 409
+    assert role_of(db, casa, bruno) == WorkspaceRole.VIEWER  # o papel não muda
+    assert db.scalars(select(WorkspaceInvite)).first() is None
+
+
+def test_invites_are_rate_limited_per_user(
+    client: TestClient, ana: User, casa: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rate_limits, "INVITE_PER_USER", rate_limits.Limit("invite:user", 2, 3600))
+    for number in range(2):
+        invite(client, ana, casa, f"pessoa{number}@example.com")
+
+    response = client.post(
+        f"/workspaces/{casa}/invites", json={"email": "mais@example.com"}, headers=h(ana)
+    )
+
+    assert response.status_code == 429
+    assert "Retry-After" in response.headers

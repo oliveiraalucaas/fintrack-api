@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, exists, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -13,6 +13,7 @@ from app.models.user import User
 from app.models.workspace import Workspace, WorkspaceMember
 from app.schemas.user import UserCreate
 from app.services import rate_limit, workspaces
+from app.services.errors import ConflictError
 
 
 class EmailAlreadyRegisteredError(Exception):
@@ -124,8 +125,32 @@ def delete_user(db: Session, user: User) -> None:
 
     Apaga também o contador de tentativas de login por e-mail, a única outra tabela
     que guarda o e-mail da pessoa. Tokens já emitidos param de valer porque o usuário
-    deixa de existir.
+    deixa de existir. Nos workspaces dos outros, a pessoa sai e o que ela lançou fica,
+    sem autor.
+
+    Se ela for dona de um workspace com outros membros, nada é apagado (ConflictError):
+    antes é preciso transferir a posse ou remover os membros, para não apagar os dados
+    de quem divide o workspace.
     """
+    others = WorkspaceMember.__table__.alias("others")
+    shared = list(
+        db.scalars(
+            select(Workspace.name)
+            .join(WorkspaceMember, WorkspaceMember.workspace_id == Workspace.id)
+            .where(
+                WorkspaceMember.user_id == user.id,
+                WorkspaceMember.role == WorkspaceRole.OWNER,
+                exists().where(others.c.workspace_id == Workspace.id, others.c.user_id != user.id),
+            )
+            .order_by(Workspace.name)
+        )
+    )
+    if shared:
+        raise ConflictError(
+            "você é dono de workspaces com outros membros ("
+            + ", ".join(shared)
+            + "): transfira a posse ou remova os membros antes de excluir a conta"
+        )
     db.execute(
         delete(RateLimitBucket).where(
             RateLimitBucket.key == f"{rate_limit.LOGIN_PER_ACCOUNT.name}:{user.email}"

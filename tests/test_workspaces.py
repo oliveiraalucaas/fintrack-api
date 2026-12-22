@@ -21,7 +21,15 @@ from app.models.workspace import Workspace, WorkspaceMember
 from tests.conftest import workspace_of
 
 # Rotas que não agem dentro de um workspace.
-UNSCOPED_PREFIXES = ("/auth", "/users", "/workspaces", "/health", "/privacidade", "/termos")
+UNSCOPED_PREFIXES = (
+    "/auth",
+    "/users",
+    "/workspaces",
+    "/invites",
+    "/health",
+    "/privacidade",
+    "/termos",
+)
 READ_ONLY_POSTS = {"/rules/test"}
 
 

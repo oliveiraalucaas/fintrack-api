@@ -131,6 +131,9 @@ def test_privacy_page(client: TestClient) -> None:
     assert "identificador" in html
     assert "api-services-user-data-policy" in html
     assert "DELETE /users/me" in html
+    # com workspaces, a política diz quem vê os dados e o que acontece ao sair
+    assert "quem participa dele" in html
+    assert "transfira a posse" in html
     assert 'href="/termos"' in html
 
 
