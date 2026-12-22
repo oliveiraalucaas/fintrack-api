@@ -9,6 +9,7 @@ import importlib
 import os
 import sys
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import altair as alt
@@ -20,11 +21,18 @@ sys.path.insert(0, str(Path(__file__).parent))
 import api_client
 import formatting
 
-# O Streamlit Cloud troca o app.py a cada deploy sem reiniciar o processo, e os módulos
-# locais já importados ficariam na versão antiga (o app novo chamando o cliente velho).
-# Recarregá-los a cada execução custa pouco e mantém os arquivos em sincronia.
-importlib.reload(api_client)
-importlib.reload(formatting)
+
+def reload_if_changed(module: ModuleType) -> None:
+    """O Streamlit Cloud troca os arquivos a cada deploy sem reiniciar o processo: o app.py
+    é relido a cada execução, mas um módulo local já importado ficaria na versão antiga (o
+    app novo chamando o cliente velho). Recarrega só quando o arquivo mudou: recarregar
+    sempre trocaria as classes (ApiError) no meio da execução de outras sessões."""
+    if getattr(module, "LOADED_MTIME", None) != Path(str(module.__file__)).stat().st_mtime_ns:
+        importlib.reload(module)
+
+
+reload_if_changed(api_client)
+reload_if_changed(formatting)
 
 from api_client import ApiError, FinTrackClient, api_url  # noqa: E402
 from formatting import brl, percent  # noqa: E402

@@ -1,4 +1,9 @@
 from decimal import Decimal
+from pathlib import Path
+
+# Carimbo do arquivo carregado: o app.py compara com o arquivo em disco e recarrega este
+# módulo quando um deploy o troca sem reiniciar o processo.
+LOADED_MTIME = Path(__file__).stat().st_mtime_ns
 
 
 def brl(value: str | float | Decimal) -> str:
