@@ -16,6 +16,15 @@ APP = str(FRONTEND / "app.py")
 ROUTES: dict[tuple[str, str], Any] = {
     ("POST", "/auth/login"): {"access_token": "token-falso", "token_type": "bearer"},
     ("GET", "/users/me"): {"id": 1, "email": "demo@fintrack.dev", "full_name": "Usuária Demo"},
+    ("GET", "/workspaces"): [
+        {
+            "id": 1,
+            "name": "Pessoal",
+            "role": "owner",
+            "is_default": True,
+            "created_at": "2026-12-01T10:00:00Z",
+        }
+    ],
     ("GET", "/accounts"): [
         {"id": 1, "name": "Conta Nubank", "type": "checking", "balance": "10.00"}
     ],
@@ -153,6 +162,16 @@ ROUTES: dict[tuple[str, str], Any] = {
         "history": [{"amount": "7200.00", "pay_day": 5, "effective_from": "2026-06"}],
     },
     ("GET", "/rules"): [{"pattern": "uber", "match_type": "word", "category_id": 1, "priority": 0}],
+    ("GET", "/workspaces/1/members"): [
+        {
+            "user_id": 1,
+            "full_name": "Usuária Demo",
+            "email": "demo@fintrack.dev",
+            "role": "owner",
+            "joined_at": "2026-12-01T10:00:00Z",
+        }
+    ],
+    ("GET", "/workspaces/1/invites"): [],
 }
 
 

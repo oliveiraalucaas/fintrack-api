@@ -195,7 +195,7 @@ def test_salary_section_shows_current_value(
 ) -> None:
     app = open_planning(fake_api, logged_in)
 
-    assert any(e.label == "Salário fixo: R$ 7.200,00" for e in app.expander)
+    assert any(e.label == "Seu salário fixo: R$ 7.200,00" for e in app.expander)
     assert any("todo dia 5, valendo desde jun/2026" in c.value for c in app.caption)
     amount = next(n for n in app.number_input if n.label == "Valor do salário")
     assert amount.value == 7200.0
@@ -224,6 +224,6 @@ def test_salary_not_defined(fake_api: FakeApi, logged_in: Callable[[AppTest], Ap
     }
     app = open_planning(fake_api, logged_in)
 
-    assert any(e.label == "Salário fixo: não definido" for e in app.expander)
+    assert any(e.label == "Seu salário fixo: não definido" for e in app.expander)
     amount = next(n for n in app.number_input if n.label == "Valor do salário")
     assert amount.value is None
