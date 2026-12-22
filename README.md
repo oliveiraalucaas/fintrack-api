@@ -22,7 +22,11 @@ API REST de finanças pessoais em **Python + FastAPI**. Você importa o extrato 
 
 - **Autenticação JWT**: cadastro e login (fluxo OAuth2 password, que funciona no botão Authorize do Swagger), senhas com hash Argon2id
 - **Login com o Google** (`POST /auth/google`): a API valida o ID token do Google (assinatura RS256 com as chaves públicas do Google, `aud`, `iss`, validade e e-mail verificado), cria a conta no primeiro acesso e continua com **uma conta por e-mail**
-- **Exclusão de conta** (`DELETE /users/me`): apaga a conta e todos os dados em cascata, além do contador de login por e-mail; a conta demo é protegida. [Política de privacidade](https://fintrack-api-psi.vercel.app/privacidade) e [termos de uso](https://fintrack-api-psi.vercel.app/termos) servidos pela própria API
+- **Workspaces** (`/workspaces`): os dados ficam em ambientes separados. Todo cadastro ganha o workspace "Pessoal", e dá para criar outros (ex.: "Casa") com contas, categorias, regras, metas e planejamento próprios
+  - Cada membro tem um papel: **dono**, **admin**, **editor** ou **leitor** (leitor só consulta; editor para cima lança e edita)
+  - O cabeçalho `X-Workspace-Id` escolhe o workspace de cada requisição; sem ele, vale o padrão da pessoa
+  - Transações, lançamentos e importações guardam quem lançou, e o salário fixo é de cada membro: a renda do mês soma o de todos
+- **Exclusão de conta** (`DELETE /users/me`): apaga a conta e os workspaces de que ela é dona, com todos os dados em cascata, além do contador de login por e-mail; a conta demo é protegida. [Política de privacidade](https://fintrack-api-psi.vercel.app/privacidade) e [termos de uso](https://fintrack-api-psi.vercel.app/termos) servidos pela própria API
 - **Rate limiting**: login (10/min por IP e 30 a cada 15 min por e-mail), cadastro (5/h por IP) e importação (30/h por usuário), com resposta 429 e `Retry-After`
 - **Contas e transações**: CRUD com saldo calculado, filtros (período, conta, categoria, receita/despesa, busca) e paginação
 - **Importação de extratos**:
@@ -101,7 +105,7 @@ flowchart LR
 ```
 app/
 ├── api/routes/       # endpoints: só HTTP (entrada, saída, status)
-├── api/deps.py       # injeção de dependências: sessão, usuário atual, data
+├── api/deps.py       # injeção de dependências: sessão, usuário e workspace atuais, papel, data
 ├── core/             # configuração, segurança (JWT, hash), utilitários numéricos
 ├── db/               # engine, sessão e base declarativa
 ├── models/           # tabelas (SQLAlchemy 2, tipado)
@@ -134,6 +138,10 @@ tests/                # pytest num Postgres real
 | Login com o Google: a conta é achada pelo `sub` do Google, não pelo e-mail | O `sub` não muda; o e-mail pode mudar no Google |
 | Ao ligar uma conta com senha ao Google, a senha e os tokens antigos deixam de valer | O cadastro com senha não confirma o e-mail: quem criou a conta antes pode não ser o dono do e-mail (ataque de *pre-account hijacking*) |
 | `CHECK` no banco: toda conta tem senha ou Google | Nenhuma conta fica sem jeito de entrar |
+| Os dados pertencem ao **workspace**, não ao usuário; quem lançou fica em `created_by_id` com `SET NULL` | Um casal divide o mesmo ambiente, e se uma pessoa excluir a conta o que ela lançou no workspace do outro continua lá |
+| Papel checado numa dependência do FastAPI (`EditorWorkspace`), e um teste percorre **todas** as rotas de escrita do OpenAPI como leitor | Uma rota nova que esquecer a checagem quebra o CI |
+| Workspace de outra pessoa: 404, não 403 | Quem não é membro nem fica sabendo que o workspace existe |
+| Índices únicos parciais: um dono por workspace e um workspace padrão por pessoa | A regra vale também no banco, mesmo numa corrida entre requisições |
 
 ## Qualidade
 
@@ -215,6 +223,12 @@ Os previews estão desativados (`ignoreCommand` em `vercel.json`): a validação
 - [x] Planejamento mensal: contas, parcelas e valores a receber (migrado da planilha)
 - [x] Salário fixo com histórico de valores
 - [x] Exclusão de conta, política de privacidade e termos de uso
+- [ ] Workspaces compartilhados (ex.: um casal controlando os gastos juntos)
+  - [x] Dados por workspace, papéis (dono, admin, editor, leitor) e salário por membro
+  - [ ] Membros e convites por link
+  - [ ] Planejamento a dois: renda por pessoa e "lançado por" na interface
+  - [ ] Interface: seletor de workspace e página de membros
+  - [ ] Regras de exclusão de conta com workspace compartilhado e demo compartilhado
 
 ## Licença
 

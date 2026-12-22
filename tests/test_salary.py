@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_today
 from app.main import app
 from app.models.salary import SalarySetting
+from tests.conftest import workspace_of
 
 TODAY = dt.date(2026, 12, 15)
 
@@ -204,6 +205,7 @@ def test_database_constraints(
 ) -> None:
     user = make_user()
     values: dict[str, Any] = {
+        "workspace_id": workspace_of(db, user),
         "user_id": user.id,
         "effective_from": dt.date(2026, 12, 1),
         "amount": 100,
@@ -221,9 +223,13 @@ def test_one_value_per_month_in_database(db: Session, make_user: Any) -> None:
     for amount in (100, 200):
         db.add(
             SalarySetting(
-                user_id=user.id, effective_from=dt.date(2026, 12, 1), amount=amount, pay_day=5
+                workspace_id=workspace_of(db, user),
+                user_id=user.id,
+                effective_from=dt.date(2026, 12, 1),
+                amount=amount,
+                pay_day=5,
             )
         )
 
-    with pytest.raises(IntegrityError, match="uq_salary_settings_user_month"):
+    with pytest.raises(IntegrityError, match="uq_salary_settings_member_month"):
         db.flush()

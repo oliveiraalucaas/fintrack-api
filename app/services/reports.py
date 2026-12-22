@@ -54,7 +54,9 @@ def resolve_period(filters: ReportFilters, default: Period) -> Period:
     return Period(start_date=start, end_date=end)
 
 
-def load_frame(db: Session, user_id: int, period: Period, account_id: int | None) -> pd.DataFrame:
+def load_frame(
+    db: Session, workspace_id: int, period: Period, account_id: int | None
+) -> pd.DataFrame:
     query = (
         select(
             Transaction.id,
@@ -66,7 +68,7 @@ def load_frame(db: Session, user_id: int, period: Period, account_id: int | None
         )
         .outerjoin(Category, Category.id == Transaction.category_id)
         .where(
-            Transaction.user_id == user_id,
+            Transaction.workspace_id == workspace_id,
             Transaction.date >= period.start_date,
             Transaction.date <= period.end_date,
         )
@@ -83,9 +85,11 @@ def load_frame(db: Session, user_id: int, period: Period, account_id: int | None
     return frame
 
 
-def summary(db: Session, user_id: int, filters: ReportFilters, today: dt.date) -> SummaryReport:
+def summary(
+    db: Session, workspace_id: int, filters: ReportFilters, today: dt.date
+) -> SummaryReport:
     period = resolve_period(filters, current_month(today))
-    frame = load_frame(db, user_id, period, filters.account_id)
+    frame = load_frame(db, workspace_id, period, filters.account_id)
     cents = frame["cents"]
     income = int(cents[cents > 0].sum())
     expenses = -int(cents[cents < 0].sum())
@@ -102,10 +106,10 @@ def summary(db: Session, user_id: int, filters: ReportFilters, today: dt.date) -
 
 
 def by_category(
-    db: Session, user_id: int, filters: ByCategoryFilters, today: dt.date
+    db: Session, workspace_id: int, filters: ByCategoryFilters, today: dt.date
 ) -> ByCategoryReport:
     period = resolve_period(filters, current_month(today))
-    frame = load_frame(db, user_id, period, filters.account_id)
+    frame = load_frame(db, workspace_id, period, filters.account_id)
     if filters.kind == "expense":
         frame = frame[frame["cents"] < 0].assign(cents=lambda f: -f["cents"])
     else:
@@ -134,9 +138,11 @@ def by_category(
     )
 
 
-def monthly(db: Session, user_id: int, filters: ReportFilters, today: dt.date) -> MonthlyReport:
+def monthly(
+    db: Session, workspace_id: int, filters: ReportFilters, today: dt.date
+) -> MonthlyReport:
     period = resolve_period(filters, last_12_months(today))
-    frame = load_frame(db, user_id, period, filters.account_id)
+    frame = load_frame(db, workspace_id, period, filters.account_id)
     frame = frame.assign(
         month=pd.to_datetime(frame["date"]).dt.to_period("M"),
         income=frame["cents"].clip(lower=0),
@@ -161,10 +167,10 @@ def monthly(db: Session, user_id: int, filters: ReportFilters, today: dt.date) -
 
 
 def top_expenses(
-    db: Session, user_id: int, filters: TopExpensesFilters, today: dt.date
+    db: Session, workspace_id: int, filters: TopExpensesFilters, today: dt.date
 ) -> TopExpensesReport:
     period = resolve_period(filters, current_month(today))
-    frame = load_frame(db, user_id, period, filters.account_id)
+    frame = load_frame(db, workspace_id, period, filters.account_id)
     expenses = frame[frame["cents"] < 0].sort_values(["cents", "date", "id"]).head(filters.limit)
     items = [
         TopExpense(

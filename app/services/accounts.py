@@ -10,17 +10,19 @@ from app.schemas.account import AccountCreate, AccountRead, AccountUpdate
 from app.services.errors import ConflictError, InvalidReferenceError, NotFoundError
 
 
-def get_owned(db: Session, user_id: int, account_id: int) -> Account:
-    account = db.scalar(select(Account).where(Account.id == account_id, Account.user_id == user_id))
+def get_owned(db: Session, workspace_id: int, account_id: int) -> Account:
+    account = db.scalar(
+        select(Account).where(Account.id == account_id, Account.workspace_id == workspace_id)
+    )
     if account is None:
         raise NotFoundError("conta não encontrada")
     return account
 
 
-def get_owned_or_invalid(db: Session, user_id: int, account_id: int) -> Account:
+def get_owned_or_invalid(db: Session, workspace_id: int, account_id: int) -> Account:
     """Como get_owned, mas para um id que veio no corpo da requisição (422, não 404)."""
     try:
-        return get_owned(db, user_id, account_id)
+        return get_owned(db, workspace_id, account_id)
     except NotFoundError as exc:
         raise InvalidReferenceError("account_id não corresponde a uma conta sua") from exc
 
@@ -50,9 +52,11 @@ def to_read(db: Session, accounts: list[Account]) -> list[AccountRead]:
     ]
 
 
-def list_accounts(db: Session, user_id: int) -> list[Account]:
+def list_accounts(db: Session, workspace_id: int) -> list[Account]:
     return list(
-        db.scalars(select(Account).where(Account.user_id == user_id).order_by(Account.name))
+        db.scalars(
+            select(Account).where(Account.workspace_id == workspace_id).order_by(Account.name)
+        )
     )
 
 
@@ -64,8 +68,8 @@ def _commit_unique(db: Session) -> None:
         raise ConflictError("já existe uma conta com esse nome") from exc
 
 
-def create_account(db: Session, user_id: int, data: AccountCreate) -> Account:
-    account = Account(user_id=user_id, name=data.name, type=data.type)
+def create_account(db: Session, workspace_id: int, data: AccountCreate) -> Account:
+    account = Account(workspace_id=workspace_id, name=data.name, type=data.type)
     db.add(account)
     _commit_unique(db)
     db.refresh(account)

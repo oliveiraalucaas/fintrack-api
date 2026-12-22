@@ -54,7 +54,8 @@ não se conecta à sua conta bancária e não movimenta dinheiro.</p>
 senha em si. Se entrar com o Google, recebemos o seu nome, o seu e-mail e o identificador
 da sua conta Google; não recebemos a sua senha do Google, a sua foto nem nenhum outro dado
 da conta.</p>
-<p>Também guardamos o que você coloca no app: contas, transações e o nome dos arquivos de
+<p>Também guardamos o que você coloca no app: o nome dos seus workspaces, contas, transações
+e o nome dos arquivos de
 extrato importados (o arquivo em si não é guardado, só as transações lidas dele), categorias,
 regras de categorização, orçamentos, lançamentos do planejamento (incluindo o nome das pessoas
 que você anota como devedoras) e o salário fixo.</p>

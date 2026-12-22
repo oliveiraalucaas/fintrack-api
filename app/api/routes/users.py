@@ -20,10 +20,10 @@ def read_me(current_user: CurrentUser) -> UserRead:
     responses={403: {"description": "A conta demo não pode ser excluída"}},
 )
 def delete_me(db: DbSession, current_user: CurrentUser) -> Response:
-    """Exclui a sua conta e todos os seus dados, sem volta.
+    """Exclui a sua conta e os workspaces de que você é dono, sem volta.
 
-    Apaga contas, transações, importações, categorias, regras, orçamentos,
-    planejamento e salário. Os tokens emitidos deixam de valer.
+    Apaga, nesses workspaces, contas, transações, importações, categorias, regras,
+    orçamentos, planejamento e salário. Os tokens emitidos deixam de valer.
     """
     if current_user.email == get_settings().demo_email:
         raise HTTPException(

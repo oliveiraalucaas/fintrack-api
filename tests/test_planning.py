@@ -18,6 +18,7 @@ from app.main import app
 from app.models.enums import PlannedKind
 from app.models.planned_entry import PlannedEntry
 from app.services.planning import add_months
+from tests.conftest import workspace_of
 
 TODAY = dt.date(2026, 12, 15)
 
@@ -482,7 +483,7 @@ def test_database_constraints(
 ) -> None:
     user = make_user()
     values: dict[str, Any] = {
-        "user_id": user.id,
+        "workspace_id": workspace_of(db, user),
         "kind": PlannedKind.EXPENSE,
         "due_date": dt.date(2026, 12, 1),
         "description": "x",
@@ -503,7 +504,7 @@ def test_deleting_series_never_touches_other_users(
     stranger = make_user(email="estranho@example.com")
     db.add(
         PlannedEntry(
-            user_id=stranger.id,
+            workspace_id=workspace_of(db, stranger),
             kind=PlannedKind.EXPENSE,
             due_date=dt.date(2026, 12, 1),
             description="dele",
@@ -521,4 +522,4 @@ def test_deleting_series_never_touches_other_users(
         headers=auth_headers,
     )
 
-    assert db.query(PlannedEntry).filter_by(user_id=stranger.id).count() == 1
+    assert db.query(PlannedEntry).filter_by(workspace_id=workspace_of(db, stranger)).count() == 1

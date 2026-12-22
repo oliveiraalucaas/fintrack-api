@@ -1,15 +1,18 @@
 import datetime as dt
 from typing import Annotated, Any
 
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, Header, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.security import decode_access_token
 from app.db.session import get_db
+from app.models.enums import WorkspaceRole
 from app.models.user import User
 from app.services import rate_limit as rate_limits
+from app.services import workspaces
+from app.services.workspaces import Membership
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
 
@@ -37,6 +40,56 @@ def get_current_user(db: DbSession, token: Annotated[str, Depends(oauth2_scheme)
 
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
+
+
+class WorkspaceContext:
+    """O workspace em que a requisição age, quem está agindo e com que papel."""
+
+    def __init__(self, user: User, membership: Membership) -> None:
+        self.user = user
+        self.membership = membership
+        self.id = membership.workspace.id
+        self.role = membership.role
+
+
+def get_workspace(
+    db: DbSession,
+    user: CurrentUser,
+    workspace_id: Annotated[
+        int | None,
+        Header(
+            alias="X-Workspace-Id",
+            description="Workspace em que agir. Sem ele, vale o seu workspace padrão.",
+        ),
+    ] = None,
+) -> WorkspaceContext:
+    membership = workspaces.get_membership(db, user.id, workspace_id)
+    if membership is None:
+        # 404 e não 403: quem não é membro nem fica sabendo que o workspace existe
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="workspace não encontrado")
+    return WorkspaceContext(user, membership)
+
+
+def require_role(needed: WorkspaceRole) -> Any:
+    """Dependência: o workspace atual, exigindo pelo menos o papel `needed`."""
+
+    def dependency(
+        context: Annotated[WorkspaceContext, Depends(get_workspace)],
+    ) -> WorkspaceContext:
+        if not workspaces.can(context.role, needed):
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                detail=f"seu papel neste workspace ({context.role}) não permite esta ação",
+            )
+        return context
+
+    return Depends(dependency)
+
+
+# Leitura: qualquer membro. Escrita: editor para cima. Membros e convites: admin para cima.
+CurrentWorkspace = Annotated[WorkspaceContext, Depends(get_workspace)]
+EditorWorkspace = Annotated[WorkspaceContext, require_role(WorkspaceRole.EDITOR)]
+AdminWorkspace = Annotated[WorkspaceContext, require_role(WorkspaceRole.ADMIN)]
 
 
 def get_today() -> dt.date:

@@ -14,6 +14,7 @@ from app.api.routes import (
     rules,
     transactions,
     users,
+    workspaces,
 )
 from app.core.config import get_settings
 from app.services.errors import DomainError, RateLimitedError
@@ -37,7 +38,10 @@ def create_app() -> FastAPI:
             "API de finanças pessoais: importe extratos bancários, categorize gastos "
             "automaticamente e acompanhe relatórios e metas de orçamento.\n\n"
             'Valores monetários trafegam como string decimal (ex.: `"-42.90"`); '
-            "negativo é despesa e positivo é receita."
+            "negativo é despesa e positivo é receita.\n\n"
+            "Os dados ficam em **workspaces** (o pessoal, criado no cadastro, ou outros "
+            "divididos com mais pessoas). Mande `X-Workspace-Id` para escolher em qual agir; "
+            "sem ele, vale o seu workspace padrão."
         ),
     )
     app.add_exception_handler(DomainError, domain_error_handler)
@@ -50,6 +54,7 @@ def create_app() -> FastAPI:
         health,
         auth,
         users,
+        workspaces,
         accounts,
         categories,
         rules,

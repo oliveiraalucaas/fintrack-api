@@ -2,7 +2,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query, Response
 
-from app.api.deps import CurrentUser, DbSession, Today
+from app.api.deps import CurrentWorkspace, DbSession, Today
 from app.schemas.report import (
     ByCategoryFilters,
     ByCategoryReport,
@@ -22,38 +22,41 @@ router = APIRouter(prefix="/reports", tags=["reports"])
 
 @router.get("/summary", response_model=SummaryReport)
 def summary(
-    filters: Annotated[ReportFilters, Query()], db: DbSession, user: CurrentUser, today: Today
+    filters: Annotated[ReportFilters, Query()], db: DbSession, ws: CurrentWorkspace, today: Today
 ) -> SummaryReport:
     """Receitas, despesas, saldo e taxa de poupança. Padrão: mês atual."""
-    return reports.summary(db, user.id, filters, today)
+    return reports.summary(db, ws.id, filters, today)
 
 
 @router.get("/by-category", response_model=ByCategoryReport)
 def by_category(
-    filters: Annotated[ByCategoryFilters, Query()], db: DbSession, user: CurrentUser, today: Today
+    filters: Annotated[ByCategoryFilters, Query()],
+    db: DbSession,
+    ws: CurrentWorkspace,
+    today: Today,
 ) -> ByCategoryReport:
     """Total por categoria, do maior para o menor, com o % de cada uma. Padrão: mês atual."""
-    return reports.by_category(db, user.id, filters, today)
+    return reports.by_category(db, ws.id, filters, today)
 
 
 @router.get("/monthly", response_model=MonthlyReport)
 def monthly(
-    filters: Annotated[ReportFilters, Query()], db: DbSession, user: CurrentUser, today: Today
+    filters: Annotated[ReportFilters, Query()], db: DbSession, ws: CurrentWorkspace, today: Today
 ) -> MonthlyReport:
     """Receitas e despesas mês a mês (meses sem movimento aparecem zerados).
     Padrão: últimos 12 meses."""
-    return reports.monthly(db, user.id, filters, today)
+    return reports.monthly(db, ws.id, filters, today)
 
 
 @router.get("/top-expenses", response_model=TopExpensesReport)
 def top_expenses(
     filters: Annotated[TopExpensesFilters, Query()],
     db: DbSession,
-    user: CurrentUser,
+    ws: CurrentWorkspace,
     today: Today,
 ) -> TopExpensesReport:
     """Maiores despesas do período. Padrão: mês atual."""
-    return reports.top_expenses(db, user.id, filters, today)
+    return reports.top_expenses(db, ws.id, filters, today)
 
 
 @router.get(
@@ -69,7 +72,7 @@ def top_expenses(
 def export(
     filters: Annotated[ExportFilters, Query()],
     db: DbSession,
-    user: CurrentUser,
+    ws: CurrentWorkspace,
     today: Today,
 ) -> Response:
     """Baixa o relatório do período em Excel (`xlsx`: resumo, categorias, mensal e todas
@@ -78,7 +81,7 @@ def export(
     base = ReportFilters(
         start_date=filters.start_date, end_date=filters.end_date, account_id=filters.account_id
     )
-    bundle = exports.build_bundle(db, user.id, base, today)
+    bundle = exports.build_bundle(db, ws.id, base, today)
     name = f"fintrack-relatorio-{bundle.period.start_date}_{bundle.period.end_date}"
     if filters.format == "xlsx":
         content, media_type = exports.to_excel(bundle), XLSX_MEDIA_TYPE

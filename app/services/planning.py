@@ -53,18 +53,20 @@ def month_of(date: dt.date) -> str:
     return date.strftime("%Y-%m")
 
 
-def get_owned(db: Session, user_id: int, entry_id: int) -> PlannedEntry:
+def get_owned(db: Session, workspace_id: int, entry_id: int) -> PlannedEntry:
     entry = db.scalar(
-        select(PlannedEntry).where(PlannedEntry.id == entry_id, PlannedEntry.user_id == user_id)
+        select(PlannedEntry).where(
+            PlannedEntry.id == entry_id, PlannedEntry.workspace_id == workspace_id
+        )
     )
     if entry is None:
         raise NotFoundError("lançamento não encontrado")
     return entry
 
 
-def _check_category(db: Session, user_id: int, category_id: int, kind: PlannedKind) -> None:
+def _check_category(db: Session, workspace_id: int, category_id: int, kind: PlannedKind) -> None:
     try:
-        category: Category = categories.get_owned(db, user_id, category_id)
+        category: Category = categories.get_owned(db, workspace_id, category_id)
     except NotFoundError as exc:
         raise InvalidReferenceError("category_id não corresponde a uma categoria sua") from exc
     wanted = CategoryKind.EXPENSE if kind == PlannedKind.EXPENSE else CategoryKind.INCOME
@@ -72,7 +74,9 @@ def _check_category(db: Session, user_id: int, category_id: int, kind: PlannedKi
         raise InvalidReferenceError("a categoria não combina com o tipo do lançamento")
 
 
-def create_series(db: Session, user_id: int, data: PlannedEntryCreate) -> list[PlannedEntry]:
+def create_series(
+    db: Session, workspace_id: int, author_id: int, data: PlannedEntryCreate
+) -> list[PlannedEntry]:
     """Cria a parcela atual e as seguintes até a última, uma por mês (addLancamento v5).
 
     - Todas recebem o valor previsto (ou o real, se o previsto não veio).
@@ -80,7 +84,7 @@ def create_series(db: Session, user_id: int, data: PlannedEntryCreate) -> list[P
       pendentes e sem valor real.
     """
     if data.category_id is not None:
-        _check_category(db, user_id, data.category_id, data.kind)
+        _check_category(db, workspace_id, data.category_id, data.kind)
     expected = data.expected_amount or data.actual_amount
     if expected is None:  # o schema já recusa; fica aqui para o mypy
         raise InvalidReferenceError("informe o valor previsto ou o valor real")
@@ -92,7 +96,8 @@ def create_series(db: Session, user_id: int, data: PlannedEntryCreate) -> list[P
         current = offset == 0
         entries.append(
             PlannedEntry(
-                user_id=user_id,
+                workspace_id=workspace_id,
+                created_by_id=author_id,
                 kind=data.kind,
                 status=data.status if current else PlannedStatus.PENDING,
                 due_date=add_months(data.due_date, offset),
@@ -121,7 +126,7 @@ def update_entry(db: Session, entry: PlannedEntry, data: PlannedEntryUpdate) -> 
         if changes.get(field) is None:
             changes.pop(field, None)  # null nesses campos não apaga nada
     if changes.get("category_id") is not None:
-        _check_category(db, entry.user_id, changes["category_id"], entry.kind)
+        _check_category(db, entry.workspace_id, changes["category_id"], entry.kind)
     if entry.kind == PlannedKind.RECEIVABLE and "person" in changes and not changes["person"]:
         raise InvalidReferenceError("valores a receber precisam da pessoa que vai pagar")
     for field, value in changes.items():
@@ -136,7 +141,7 @@ def delete_entry(db: Session, entry: PlannedEntry, *, whole_series: bool) -> int
     if whole_series and entry.series_id:
         result = db.execute(
             delete(PlannedEntry).where(
-                PlannedEntry.user_id == entry.user_id,
+                PlannedEntry.workspace_id == entry.workspace_id,
                 PlannedEntry.series_id == entry.series_id,
             )
         )
@@ -147,20 +152,20 @@ def delete_entry(db: Session, entry: PlannedEntry, *, whole_series: bool) -> int
     return 1
 
 
-def _base_query(user_id: int) -> Select[PlannedEntry]:
-    return select(PlannedEntry).where(PlannedEntry.user_id == user_id)
+def _base_query(workspace_id: int) -> Select[PlannedEntry]:
+    return select(PlannedEntry).where(PlannedEntry.workspace_id == workspace_id)
 
 
 def list_entries(
     db: Session,
-    user_id: int,
+    workspace_id: int,
     *,
     month: str | None = None,
     kind: PlannedKind | None = None,
     status: PlannedStatus | None = None,
     person: str | None = None,
 ) -> list[PlannedEntry]:
-    query = _base_query(user_id)
+    query = _base_query(workspace_id)
     if month:
         start, end = month_bounds(month)
         query = query.where(PlannedEntry.due_date.between(start, end))
@@ -173,21 +178,21 @@ def list_entries(
     return list(db.scalars(query.order_by(PlannedEntry.due_date, PlannedEntry.id)))
 
 
-def list_people(db: Session, user_id: int) -> list[str]:
+def list_people(db: Session, workspace_id: int) -> list[str]:
     """Pessoas já usadas nos lançamentos (a lista "Pessoas" da aba Config)."""
     rows = db.scalars(
         select(PlannedEntry.person)
-        .where(PlannedEntry.user_id == user_id, PlannedEntry.person.is_not(None))
+        .where(PlannedEntry.workspace_id == workspace_id, PlannedEntry.person.is_not(None))
         .distinct()
     )
     return sorted((p for p in rows if p), key=str.lower)
 
 
-def _available_months(db: Session, user_id: int) -> list[str]:
+def _available_months(db: Session, workspace_id: int) -> list[str]:
     year = extract("year", PlannedEntry.due_date)
     month = extract("month", PlannedEntry.due_date)
     rows = db.execute(
-        select(year, month).where(PlannedEntry.user_id == user_id).group_by(year, month)
+        select(year, month).where(PlannedEntry.workspace_id == workspace_id).group_by(year, month)
     )
     return sorted(f"{int(y):04d}-{int(m):02d}" for y, m in rows)
 
@@ -196,14 +201,14 @@ def first_day(month: str) -> dt.date:
     return month_bounds(month)[0]
 
 
-def _salary_settings(db: Session, user_id: int) -> list[SalarySetting]:
-    return list(
-        db.scalars(
-            select(SalarySetting)
-            .where(SalarySetting.user_id == user_id)
-            .order_by(SalarySetting.effective_from)
-        )
-    )
+def _salary_settings(
+    db: Session, workspace_id: int, user_id: int | None = None
+) -> list[SalarySetting]:
+    """Registros de salário do workspace (ou só de um membro), do mais antigo ao mais novo."""
+    query = select(SalarySetting).where(SalarySetting.workspace_id == workspace_id)
+    if user_id is not None:
+        query = query.where(SalarySetting.user_id == user_id)
+    return list(db.scalars(query.order_by(SalarySetting.effective_from, SalarySetting.id)))
 
 
 def _salary_in(settings: list[SalarySetting], month: str) -> SalarySetting | None:
@@ -218,8 +223,16 @@ def _salary_in(settings: list[SalarySetting], month: str) -> SalarySetting | Non
 
 
 def _salary_amount(settings: list[SalarySetting], month: str) -> Decimal:
-    setting = _salary_in(settings, month)
-    return setting.amount if setting is not None else ZERO
+    """Soma do salário que vale no mês para cada membro (cada um tem o próprio histórico)."""
+    by_member: dict[int, list[SalarySetting]] = defaultdict(list)
+    for setting in settings:
+        by_member[setting.user_id].append(setting)
+    total = ZERO
+    for member_settings in by_member.values():
+        current = _salary_in(member_settings, month)
+        if current is not None:
+            total += current.amount
+    return total
 
 
 def _salary_read(setting: SalarySetting) -> SalaryRead:
@@ -230,8 +243,9 @@ def _salary_read(setting: SalarySetting) -> SalaryRead:
     )
 
 
-def salary_status(db: Session, user_id: int, month: str) -> SalaryStatus:
-    settings = _salary_settings(db, user_id)
+def salary_status(db: Session, workspace_id: int, user_id: int, month: str) -> SalaryStatus:
+    """Salário de um membro no workspace."""
+    settings = _salary_settings(db, workspace_id, user_id)
     current = _salary_in(settings, month)
     return SalaryStatus(
         month=month,
@@ -240,15 +254,21 @@ def salary_status(db: Session, user_id: int, month: str) -> SalaryStatus:
     )
 
 
-def set_salary(db: Session, user_id: int, data: SalaryUpdate, default_month: str) -> SalaryStatus:
+def set_salary(
+    db: Session, workspace_id: int, user_id: int, data: SalaryUpdate, default_month: str
+) -> SalaryStatus:
     """Grava o salário a partir do mês (substitui se já houver valor naquele mês)."""
     month = data.effective_from or default_month
     statement = insert(SalarySetting).values(
-        user_id=user_id, effective_from=first_day(month), amount=data.amount, pay_day=data.pay_day
+        workspace_id=workspace_id,
+        user_id=user_id,
+        effective_from=first_day(month),
+        amount=data.amount,
+        pay_day=data.pay_day,
     )
     db.execute(
         statement.on_conflict_do_update(
-            constraint="uq_salary_settings_user_month",
+            constraint="uq_salary_settings_member_month",
             set_={
                 "amount": statement.excluded.amount,
                 "pay_day": statement.excluded.pay_day,
@@ -257,7 +277,7 @@ def set_salary(db: Session, user_id: int, data: SalaryUpdate, default_month: str
         )
     )
     db.commit()
-    return salary_status(db, user_id, month)
+    return salary_status(db, workspace_id, user_id, month)
 
 
 def effective_amount(entry: PlannedEntry) -> Decimal:
@@ -265,10 +285,10 @@ def effective_amount(entry: PlannedEntry) -> Decimal:
     return entry.actual_amount if entry.actual_amount is not None else entry.expected_amount
 
 
-def summary(db: Session, user_id: int, month: str) -> PlanningSummary:
+def summary(db: Session, workspace_id: int, month: str) -> PlanningSummary:
     """Mesmas contas do getDashboardData da planilha, para o mês `month` (AAAA-MM)."""
-    of_month = list_entries(db, user_id, month=month)
-    salaries = _salary_settings(db, user_id)
+    of_month = list_entries(db, workspace_id, month=month)
+    salaries = _salary_settings(db, workspace_id)
     salary = _salary_amount(salaries, month)
 
     total_income = salary
@@ -298,7 +318,7 @@ def summary(db: Session, user_id: int, month: str) -> PlanningSummary:
 
     return PlanningSummary(
         month=month,
-        available_months=_available_months(db, user_id),
+        available_months=_available_months(db, workspace_id),
         salary=salary,
         total_income=total_income,
         receivables_total=receivables_total,
@@ -315,16 +335,16 @@ def summary(db: Session, user_id: int, month: str) -> PlanningSummary:
             PersonTotal(person=p, total=t)
             for p, t in sorted(by_person.items(), key=lambda item: (-item[1], item[0]))
         ],
-        balance_evolution=_balance_evolution(db, user_id, salaries),
+        balance_evolution=_balance_evolution(db, workspace_id, salaries),
     )
 
 
 def _balance_evolution(
-    db: Session, user_id: int, salaries: list[SalarySetting]
+    db: Session, workspace_id: int, salaries: list[SalarySetting]
 ) -> list[MonthBalance]:
     """Saldo (salário + entradas - despesas) de cada mês com lançamentos."""
     balances: dict[str, Decimal] = defaultdict(lambda: ZERO)
-    query = _base_query(user_id).where(
+    query = _base_query(workspace_id).where(
         PlannedEntry.kind.in_([PlannedKind.INCOME, PlannedKind.EXPENSE])
     )
     for entry in db.scalars(query):

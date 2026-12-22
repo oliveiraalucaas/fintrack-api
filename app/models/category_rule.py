@@ -11,12 +11,14 @@ class CategoryRule(TimestampMixin, Base):
     __tablename__ = "category_rules"
     __table_args__ = (
         UniqueConstraint(
-            "user_id", "pattern", "match_type", name="uq_category_rules_user_id_pattern"
+            "workspace_id", "pattern", "match_type", name="uq_category_rules_workspace_id_pattern"
         ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    workspace_id: Mapped[int] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
     category_id: Mapped[int] = mapped_column(
         ForeignKey("categories.id", ondelete="CASCADE"), index=True
     )

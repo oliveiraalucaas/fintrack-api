@@ -35,3 +35,12 @@ class PlannedKind(StrEnum):
 class PlannedStatus(StrEnum):
     PENDING = "pending"
     PAID = "paid"  # pago (despesa) ou recebido (entrada / a receber)
+
+
+class WorkspaceRole(StrEnum):
+    """Papéis num workspace, do maior para o menor poder."""
+
+    OWNER = "owner"  # dono: tudo, inclusive excluir o workspace e passar a posse
+    ADMIN = "admin"  # gerencia membros e convites
+    EDITOR = "editor"  # cria e edita lançamentos, contas, categorias...
+    VIEWER = "viewer"  # só lê

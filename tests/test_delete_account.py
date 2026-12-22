@@ -15,7 +15,7 @@ from app.models.salary import SalarySetting
 from app.models.transaction import Transaction
 from app.models.user import User
 from app.services import rate_limit
-from tests.conftest import DEFAULT_PASSWORD
+from tests.conftest import DEFAULT_PASSWORD, workspace_of
 
 
 def fill_account(client: TestClient, headers: dict[str, str]) -> None:
@@ -41,8 +41,9 @@ def fill_account(client: TestClient, headers: dict[str, str]) -> None:
     assert client.put("/planning/salary", json=salary, headers=headers).status_code == 200
 
 
-def count(db: Session, model: type, user_id: int) -> int:
-    return int(db.scalar(select(func.count()).select_from(model).where(model.user_id == user_id)))
+def count(db: Session, model: type, workspace_id: int) -> int:
+    query = select(func.count()).select_from(model).where(model.workspace_id == workspace_id)
+    return int(db.scalar(query))
 
 
 def test_delete_me_removes_user_and_all_data(
@@ -56,7 +57,8 @@ def test_delete_me_removes_user_and_all_data(
     bruno_headers = {"Authorization": f"Bearer {create_access_token(str(bruno.id))}"}
     fill_account(client, ana_headers)
     fill_account(client, bruno_headers)
-    ana_id, bruno_id = ana.id, bruno.id
+    ana_id = ana.id
+    ana_ws, bruno_ws = workspace_of(db, ana), workspace_of(db, bruno)
 
     response = client.delete("/users/me", headers=ana_headers)
 
@@ -64,8 +66,8 @@ def test_delete_me_removes_user_and_all_data(
     db.expire_all()
     assert db.get(User, ana_id) is None
     for model in (Account, Transaction, PlannedEntry, SalarySetting):
-        assert count(db, model, ana_id) == 0, model.__name__
-        assert count(db, model, bruno_id) == 1, model.__name__  # o outro usuário fica intacto
+        assert count(db, model, ana_ws) == 0, model.__name__
+        assert count(db, model, bruno_ws) == 1, model.__name__  # o outro usuário fica intacto
     # o token antigo não vale mais
     assert client.get("/users/me", headers=ana_headers).status_code == 401
     assert client.get("/users/me", headers=bruno_headers).status_code == 200
