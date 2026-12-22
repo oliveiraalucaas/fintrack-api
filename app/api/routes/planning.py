@@ -1,8 +1,9 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Query, Response, status
+from fastapi import APIRouter, File, Query, Response, UploadFile, status
 
-from app.api.deps import CurrentWorkspace, DbSession, EditorWorkspace, Today
+from app.api.deps import CurrentWorkspace, DbSession, EditorWorkspace, Today, ensure_not_demo
+from app.core.config import get_settings
 from app.models.enums import PlannedKind, PlannedStatus
 from app.schemas.budget import Month
 from app.schemas.planning import (
@@ -13,10 +14,14 @@ from app.schemas.planning import (
     PlanningSummary,
     SalaryStatus,
     SalaryUpdate,
+    SpreadsheetImportResult,
 )
-from app.services import planning
+from app.services import imports, planning, planning_import
+from app.services import rate_limit as rate_limits
 
 router = APIRouter(prefix="/planning", tags=["planning"])
+
+DEMO_IMPORT = "a conta demo é pública: crie uma conta para importar a sua planilha"
 
 
 @router.get("/summary", response_model=PlanningSummary)
@@ -115,3 +120,36 @@ def delete_entry(
     entry = planning.get_owned(db, ws.id, entry_id)
     planning.delete_entry(db, entry, whole_series=whole_series)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/import", response_model=SpreadsheetImportResult)
+def import_spreadsheet(
+    db: DbSession,
+    ws: EditorWorkspace,
+    response: Response,
+    file: Annotated[UploadFile, File(description="Planilha .xlsx (até 2 MB)")],
+    dry_run: Annotated[
+        bool, Query(description="Prévia: confere a planilha sem gravar nada")
+    ] = False,
+) -> SpreadsheetImportResult:
+    """Importa a planilha do Dashboard Financeiro (do Google Sheets, baixada em .xlsx).
+
+    - Aba **Lançamentos**: Data, Tipo (Despesa ou Entrada), Descrição e Valor Previsto;
+      opcionais: Categoria, Pessoa, Parcela (3/10), Valor Real, Status (Pendente ou Pago)
+      e Observações.
+    - Aba **A_Receber**: Data, Pessoa, Descrição e Valor Parcela; opcionais: Parcela
+      Atual, Parcela Total, Status (Pendente ou Recebido) e Data Prevista.
+
+    Cada linha vira um lançamento: a planilha já tem uma linha por parcela, e as parcelas
+    da mesma compra ficam numa série. Se alguma linha tiver erro, nada é gravado (confira
+    antes com `dry_run`). Linhas que já estão no workspace são puladas, então dá para
+    reenviar a planilha sem duplicar nada. O arquivo em si não é guardado.
+    """
+    ensure_not_demo(ws.user, DEMO_IMPORT)
+    if get_settings().rate_limit_enabled:
+        rate_limits.hit(db, rate_limits.IMPORT_PER_USER, str(ws.user.id))
+    content = file.file.read(imports.MAX_FILE_BYTES + 1)
+    result = planning_import.import_spreadsheet(db, ws.id, ws.user.id, content, dry_run=dry_run)
+    if not dry_run and result.new_entries:
+        response.status_code = status.HTTP_201_CREATED
+    return result

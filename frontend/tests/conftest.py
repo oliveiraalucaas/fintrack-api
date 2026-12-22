@@ -185,6 +185,8 @@ class FakeApi:
         path = "/" + path
         self.calls.append((method, path, kwargs))
         body = self.routes.get((method, path))
+        if callable(body):  # resposta que depende do pedido (ex.: prévia ou gravação)
+            body = body(**kwargs)
         if isinstance(body, httpx.Response):
             return body
         if body is None:

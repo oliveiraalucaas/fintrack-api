@@ -5,6 +5,7 @@ A URL da API vem de FINTRACK_API_URL (padrão: a API de produção).
 """
 
 import datetime as dt
+import hashlib
 import importlib
 import os
 import sys
@@ -864,6 +865,96 @@ def planning_page() -> None:
         entry_form()
     with receivable_tab:
         receivable_form()
+    sheet_import_section(expanded=not months)  # sem nada lançado, a planilha é o atalho
+
+
+def sheet_import_summary(result: dict[str, Any], workspace: str) -> list[str]:
+    """O que a planilha traz de novo, em frases curtas para a prévia."""
+    kinds = [
+        (result["expenses"], "despesa(s)", result["expenses_total"]),
+        (result["incomes"], "entrada(s)", result["incomes_total"]),
+        (result["receivables"], "a receber", result["receivables_total"]),
+    ]
+    found = ", ".join(f"{count} {label} ({brl(total)})" for count, label, total in kinds if count)
+    first, last = result["first_due_date"][:7], result["last_due_date"][:7]
+    lines = [
+        f"**{result['new_entries']} lançamento(s) novo(s)** no workspace **{workspace}**: {found}",
+        f"De {month_label(first)} a {month_label(last)}"
+        if first != last
+        else f"Em {month_label(first)}",
+    ]
+    if result["people"]:
+        lines.append("Pessoas: " + ", ".join(result["people"]))
+    if result["duplicates"]:
+        lines.append(f"{result['duplicates']} linha(s) já estavam no planejamento e ficam de fora")
+    return lines
+
+
+def sheet_preview(name: str, content: bytes) -> dict[str, Any]:
+    """Prévia da planilha, pedida uma vez por arquivo e workspace (o Streamlit roda a
+    página de novo a cada clique, e cada prévia conta no limite de importações)."""
+    key = (st.session_state.get("workspace_id"), hashlib.sha256(content).hexdigest())
+    cached = st.session_state.get("sheet-preview")
+    if cached is None or cached[0] != key:
+        cached = (key, call(client().import_planning, name, content, dry_run=True))
+        st.session_state["sheet-preview"] = cached
+    result: dict[str, Any] = cached[1]
+    return result
+
+
+def sheet_import_section(expanded: bool) -> None:
+    """Planilha do Dashboard Financeiro: mostra a prévia e só grava depois do clique."""
+    with st.expander("Importar planilha do Google Sheets", expanded=expanded):
+        st.caption(
+            "No Google Sheets: Arquivo > Fazer download > Microsoft Excel (.xlsx). São lidas "
+            "as abas Lançamentos e A_Receber, uma linha por parcela. Reenviar a planilha não "
+            "duplica nada, e o arquivo não fica guardado."
+        )
+        if is_demo():
+            st.info("A conta demo é pública: crie uma conta para importar a sua planilha.")
+            return
+        version = st.session_state.get("sheet-version", 0)
+        uploaded = st.file_uploader("Planilha (.xlsx)", type=["xlsx"], key=f"sheet-{version}")
+        if uploaded is None:
+            return
+        content = uploaded.getvalue()
+        result = sheet_preview(uploaded.name, content)
+        if result["error_count"]:
+            st.error(
+                f"{result['error_count']} linha(s) com erro. Nada foi importado: corrija a "
+                "planilha e envie de novo."
+            )
+            st.dataframe(
+                pd.DataFrame(
+                    {"Aba": e["sheet"], "Linha": e["line"], "Erro": e["message"]}
+                    for e in result["errors"]
+                ),
+                hide_index=True,
+                width="stretch",
+            )
+            if result["error_count"] > len(result["errors"]):
+                st.caption(f"Mostrando as primeiras {len(result['errors'])}.")
+            return
+        if not result["new_entries"]:
+            st.info(
+                f"Nada novo: as {result['duplicates']} linha(s) da planilha já estão no "
+                "planejamento."
+                if result["duplicates"]
+                else "A planilha não tem linhas preenchidas nas abas Lançamentos e A_Receber."
+            )
+            return
+        workspace = current_workspace()["name"]
+        st.markdown("\n".join(f"- {line}" for line in sheet_import_summary(result, workspace)))
+        for warning in result["warnings"]:
+            st.warning(warning)
+        if st.button(f"Importar {result['new_entries']} lançamento(s)", type="primary"):
+            done = call(client().import_planning, uploaded.name, content, dry_run=False)
+            st.session_state["sheet-version"] = version + 1  # esvazia o campo do arquivo
+            st.session_state.pop("sheet-preview", None)
+            st.session_state["notice"] = (
+                f"Planilha importada: {done['new_entries']} lançamento(s) novo(s) em {workspace}."
+            )
+            st.rerun()
 
 
 def salary_section(month: str) -> None:

@@ -174,3 +174,31 @@ class SalaryStatus(BaseModel):
     month: str
     current: SalaryRead | None = Field(description="Salário que vale no mês (None se não há)")
     history: list[SalaryRead]
+
+
+class SheetRowError(BaseModel):
+    sheet: str = Field(description="Aba da planilha")
+    line: int = Field(description="Linha na aba, contando o cabeçalho")
+    message: str
+
+
+class SpreadsheetImportResult(BaseModel):
+    """O que a planilha traz. Contagens, totais, período e pessoas são dos lançamentos
+    novos: as linhas que já estavam no workspace entram só em `duplicates`."""
+
+    dry_run: bool = Field(description="Prévia: nada foi gravado")
+    rows: int = Field(description="Linhas lidas sem erro")
+    new_entries: int = Field(description="Lançamentos novos (gravados, ou a gravar na prévia)")
+    duplicates: int = Field(description="Linhas que já estavam no workspace e foram puladas")
+    expenses: int
+    expenses_total: Money
+    incomes: int
+    incomes_total: Money
+    receivables: int
+    receivables_total: Money
+    first_due_date: dt.date | None
+    last_due_date: dt.date | None
+    people: list[str]
+    warnings: list[str] = Field(description="Ajustes feitos na importação, para conferir")
+    error_count: int
+    errors: list[SheetRowError] = Field(description="Linhas com erro (até 50)")
