@@ -49,15 +49,15 @@ class _Group:
     examples: list[tuple[str, int]] = field(default_factory=list)  # (descrição, categoria)
 
 
-def suggest_rules(db: Session, user_id: int) -> list[RuleSuggestion]:
+def suggest_rules(db: Session, workspace_id: int) -> list[RuleSuggestion]:
     rows = db.execute(
         select(Transaction.description, Transaction.amount, Transaction.category_id).where(
-            Transaction.user_id == user_id,
+            Transaction.workspace_id == workspace_id,
             Transaction.categorized_by == CategorizedBy.MANUAL,
             Transaction.category_id.is_not(None),
         )
     ).all()
-    categorizer = Categorizer.for_user(db, user_id)
+    categorizer = Categorizer.for_workspace(db, workspace_id)
 
     groups: dict[str, _Group] = defaultdict(_Group)
     for description, amount, category_id in rows:
@@ -75,12 +75,14 @@ def suggest_rules(db: Session, user_id: int) -> list[RuleSuggestion]:
         (pattern, match_type)
         for pattern, match_type in db.execute(
             select(CategoryRule.pattern, CategoryRule.match_type).where(
-                CategoryRule.user_id == user_id
+                CategoryRule.workspace_id == workspace_id
             )
         )
     }
     names = dict(
-        db.execute(select(Category.id, Category.name).where(Category.user_id == user_id)).all()
+        db.execute(
+            select(Category.id, Category.name).where(Category.workspace_id == workspace_id)
+        ).all()
     )
 
     suggestions = []

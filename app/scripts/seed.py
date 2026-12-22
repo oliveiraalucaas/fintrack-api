@@ -25,7 +25,7 @@ from app.schemas.account import AccountCreate
 from app.schemas.budget import BudgetCreate
 from app.schemas.planning import PlannedEntryCreate, SalaryUpdate
 from app.schemas.user import UserCreate
-from app.services import accounts, budgets, imports, planning, users
+from app.services import accounts, budgets, imports, planning, users, workspaces
 from app.services.categories import list_categories
 
 DEMO_EMAIL = get_settings().demo_email
@@ -109,23 +109,23 @@ def seed(db: Session, today: dt.date, reset: bool = False) -> str:
     if existing is not None:
         if not reset:
             return f"usuário demo já existe ({DEMO_EMAIL}); use --reset para recriar"
-        db.delete(existing)
-        db.commit()
+        users.delete_user(db, existing)
 
     user = users.create_user(
         db, UserCreate(email=DEMO_EMAIL, full_name="Usuária Demo", password=DEMO_PASSWORD)
     )
+    ws_id = workspaces.default_workspace_id(db, user.id)
     checking = accounts.create_account(
-        db, user.id, AccountCreate(name="Conta Nubank", type=AccountType.CHECKING)
+        db, ws_id, AccountCreate(name="Conta Nubank", type=AccountType.CHECKING)
     )
     card = accounts.create_account(
-        db, user.id, AccountCreate(name="Cartão Nubank", type=AccountType.CREDIT_CARD)
+        db, ws_id, AccountCreate(name="Cartão Nubank", type=AccountType.CREDIT_CARD)
     )
     checking_csv, card_csv = generate(today)
-    imports.import_statement(db, user.id, checking.id, "conta-demo.csv", checking_csv)
-    imports.import_statement(db, user.id, card.id, "cartao-demo.csv", card_csv)
+    imports.import_statement(db, ws_id, user.id, checking.id, "conta-demo.csv", checking_csv)
+    imports.import_statement(db, ws_id, user.id, card.id, "cartao-demo.csv", card_csv)
 
-    category_ids = {c.name: c.id for c in list_categories(db, user.id)}
+    category_ids = {c.name: c.id for c in list_categories(db, ws_id)}
     for name, limit in [
         ("Alimentação", "700"),
         ("Mercado", "900"),
@@ -134,19 +134,22 @@ def seed(db: Session, today: dt.date, reset: bool = False) -> str:
         ("Lazer", "150"),
     ]:
         budgets.create_budget(
-            db, user.id, BudgetCreate(category_id=category_ids[name], monthly_limit=Decimal(limit))
+            db, ws_id, BudgetCreate(category_id=category_ids[name], monthly_limit=Decimal(limit))
         )
-    seed_planning(db, user.id, today, category_ids)
+    seed_planning(db, ws_id, user.id, today, category_ids)
     return f"usuário demo criado: {DEMO_EMAIL}"
 
 
-def seed_planning(db: Session, user_id: int, today: dt.date, category_ids: dict[str, int]) -> None:
+def seed_planning(
+    db: Session, workspace_id: int, user_id: int, today: dt.date, category_ids: dict[str, int]
+) -> None:
     """Planejamento do mês atual: salário fixo, contas, parcelas e valores a receber
     (nomes fictícios)."""
     month = today.replace(day=1)
     salary_start = _month_starts(today, MONTHS)[0].strftime("%Y-%m")
     planning.set_salary(
         db,
+        workspace_id,
         user_id,
         SalaryUpdate(amount=Decimal("7200.00"), pay_day=5, effective_from=salary_start),
         default_month=salary_start,
@@ -155,6 +158,7 @@ def seed_planning(db: Session, user_id: int, today: dt.date, category_ids: dict[
     def add(kind: PlannedKind, day: int, description: str, amount: str, **extra: object) -> None:
         planning.create_series(
             db,
+            workspace_id,
             user_id,
             PlannedEntryCreate.model_validate(
                 {

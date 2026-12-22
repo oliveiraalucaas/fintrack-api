@@ -7,10 +7,14 @@ from app.models.enums import AccountType
 
 class Account(TimestampMixin, Base):
     __tablename__ = "accounts"
-    __table_args__ = (UniqueConstraint("user_id", "name", name="uq_accounts_user_id_name"),)
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "name", name="uq_accounts_workspace_id_name"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    workspace_id: Mapped[int] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
     name: Mapped[str] = mapped_column(String(60))
     type: Mapped[AccountType] = mapped_column(
         Enum(

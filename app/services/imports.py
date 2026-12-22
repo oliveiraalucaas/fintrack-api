@@ -49,13 +49,14 @@ def _with_fingerprints(account_id: int, rows: list[ParsedRow]) -> list[tuple[Par
 
 def import_statement(
     db: Session,
-    user_id: int,
+    workspace_id: int,
+    author_id: int,
     account_id: int,
     filename: str,
     content: bytes,
     fmt: ImportFormat | None = None,
 ) -> StatementImportResult:
-    accounts.get_owned_or_invalid(db, user_id, account_id)
+    accounts.get_owned_or_invalid(db, workspace_id, account_id)
     if len(content) > MAX_FILE_BYTES:
         raise FileTooLargeError(f"arquivo maior que {MAX_FILE_BYTES // (1024 * 1024)} MB")
     try:
@@ -76,7 +77,8 @@ def import_statement(
     )
 
     record = StatementImport(
-        user_id=user_id,
+        workspace_id=workspace_id,
+        created_by_id=author_id,
         account_id=account_id,
         filename=filename[:255],
         format=detected.value,
@@ -88,7 +90,7 @@ def import_statement(
     db.add(record)
     db.flush()
 
-    categorizer = Categorizer.for_user(db, user_id)
+    categorizer = Categorizer.for_workspace(db, workspace_id)
     new_transactions = []
     for row, fp in rows:
         if fp in existing:
@@ -96,7 +98,8 @@ def import_statement(
             continue
         existing.add(fp)  # o mesmo FITID repetido dentro do arquivo também é duplicata
         transaction = Transaction(
-            user_id=user_id,
+            workspace_id=workspace_id,
+            created_by_id=author_id,
             account_id=account_id,
             date=row.date,
             description=row.description,
@@ -120,27 +123,27 @@ def import_statement(
     )
 
 
-def list_imports(db: Session, user_id: int) -> list[StatementImport]:
+def list_imports(db: Session, workspace_id: int) -> list[StatementImport]:
     query = (
         select(StatementImport)
-        .where(StatementImport.user_id == user_id)
+        .where(StatementImport.workspace_id == workspace_id)
         .order_by(StatementImport.created_at.desc(), StatementImport.id.desc())
     )
     return list(db.scalars(query))
 
 
-def undo_import(db: Session, user_id: int, import_id: int) -> int:
+def undo_import(db: Session, workspace_id: int, import_id: int) -> int:
     """Apaga as transações criadas pela importação e o registro dela. Devolve quantas apagou."""
     record = db.scalar(
         select(StatementImport).where(
-            StatementImport.id == import_id, StatementImport.user_id == user_id
+            StatementImport.id == import_id, StatementImport.workspace_id == workspace_id
         )
     )
     if record is None:
         raise NotFoundError("importação não encontrada")
     result = db.execute(
         delete(Transaction).where(
-            Transaction.import_id == record.id, Transaction.user_id == user_id
+            Transaction.import_id == record.id, Transaction.workspace_id == workspace_id
         )
     )
     deleted = cast(CursorResult[Any], result).rowcount

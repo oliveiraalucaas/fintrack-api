@@ -18,25 +18,31 @@ from app.services.errors import ConflictError, InvalidReferenceError, NotFoundEr
 WARNING_THRESHOLD = 80.0
 
 
-def get_owned(db: Session, user_id: int, budget_id: int) -> Budget:
-    budget = db.scalar(select(Budget).where(Budget.id == budget_id, Budget.user_id == user_id))
+def get_owned(db: Session, workspace_id: int, budget_id: int) -> Budget:
+    budget = db.scalar(
+        select(Budget).where(Budget.id == budget_id, Budget.workspace_id == workspace_id)
+    )
     if budget is None:
         raise NotFoundError("meta não encontrada")
     return budget
 
 
-def list_budgets(db: Session, user_id: int) -> list[Budget]:
-    return list(db.scalars(select(Budget).where(Budget.user_id == user_id).order_by(Budget.id)))
+def list_budgets(db: Session, workspace_id: int) -> list[Budget]:
+    return list(
+        db.scalars(select(Budget).where(Budget.workspace_id == workspace_id).order_by(Budget.id))
+    )
 
 
-def create_budget(db: Session, user_id: int, data: BudgetCreate) -> Budget:
+def create_budget(db: Session, workspace_id: int, data: BudgetCreate) -> Budget:
     try:
-        category = categories.get_owned(db, user_id, data.category_id)
+        category = categories.get_owned(db, workspace_id, data.category_id)
     except NotFoundError as exc:
         raise InvalidReferenceError("category_id não corresponde a uma categoria sua") from exc
     if category.kind != CategoryKind.EXPENSE:
         raise InvalidReferenceError("metas só podem ser criadas para categorias de despesa")
-    budget = Budget(user_id=user_id, category_id=category.id, monthly_limit=data.monthly_limit)
+    budget = Budget(
+        workspace_id=workspace_id, category_id=category.id, monthly_limit=data.monthly_limit
+    )
     db.add(budget)
     try:
         db.commit()
@@ -74,7 +80,7 @@ def _status(percentage: float) -> Literal["ok", "warning", "exceeded"]:
     return "ok"
 
 
-def status_report(db: Session, user_id: int, month: str) -> BudgetStatusReport:
+def status_report(db: Session, workspace_id: int, month: str) -> BudgetStatusReport:
     start, end = month_bounds(month)
     spent_by_category = (
         select(
@@ -82,7 +88,7 @@ def status_report(db: Session, user_id: int, month: str) -> BudgetStatusReport:
             func.sum(-Transaction.amount).label("spent"),
         )
         .where(
-            Transaction.user_id == user_id,
+            Transaction.workspace_id == workspace_id,
             Transaction.amount < 0,
             Transaction.date >= start,
             Transaction.date <= end,
@@ -94,7 +100,7 @@ def status_report(db: Session, user_id: int, month: str) -> BudgetStatusReport:
         select(Budget, Category.name, func.coalesce(spent_by_category.c.spent, 0))
         .join(Category, Category.id == Budget.category_id)
         .outerjoin(spent_by_category, spent_by_category.c.category_id == Budget.category_id)
-        .where(Budget.user_id == user_id)
+        .where(Budget.workspace_id == workspace_id)
         .order_by(Category.name)
     ).all()
 

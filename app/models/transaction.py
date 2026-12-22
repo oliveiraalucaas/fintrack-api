@@ -14,7 +14,7 @@ class Transaction(TimestampMixin, Base):
     __tablename__ = "transactions"
     __table_args__ = (
         CheckConstraint("amount <> 0", name="amount_not_zero"),
-        Index("ix_transactions_user_id_date", "user_id", "date"),
+        Index("ix_transactions_workspace_id_date", "workspace_id", "date"),
         # Deduplicação da importação: a mesma linha de extrato não entra duas vezes na conta.
         Index(
             "uq_transactions_account_id_fingerprint",
@@ -26,7 +26,11 @@ class Transaction(TimestampMixin, Base):
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    workspace_id: Mapped[int] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
+    # quem lançou; fica vazio se a pessoa excluir a conta (o lançamento continua)
+    created_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
     account_id: Mapped[int] = mapped_column(
         ForeignKey("accounts.id", ondelete="RESTRICT"), index=True
     )

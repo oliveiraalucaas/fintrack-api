@@ -52,26 +52,28 @@ class ReportBundle:
     transactions: pd.DataFrame
 
 
-def build_bundle(db: Session, user_id: int, filters: ReportFilters, today: dt.date) -> ReportBundle:
+def build_bundle(
+    db: Session, workspace_id: int, filters: ReportFilters, today: dt.date
+) -> ReportBundle:
     period = reports.resolve_period(filters, reports.current_month(today))
     fixed = {"start_date": period.start_date, "end_date": period.end_date}
     fixed_filters = ReportFilters(account_id=filters.account_id, **fixed)
     return ReportBundle(
         period=period,
-        summary=reports.summary(db, user_id, fixed_filters, today),
+        summary=reports.summary(db, workspace_id, fixed_filters, today),
         by_category=reports.by_category(
-            db, user_id, ByCategoryFilters(account_id=filters.account_id, **fixed), today
+            db, workspace_id, ByCategoryFilters(account_id=filters.account_id, **fixed), today
         ),
-        monthly=reports.monthly(db, user_id, fixed_filters, today),
+        monthly=reports.monthly(db, workspace_id, fixed_filters, today),
         top_expenses=reports.top_expenses(
-            db, user_id, TopExpensesFilters(account_id=filters.account_id, **fixed), today
+            db, workspace_id, TopExpensesFilters(account_id=filters.account_id, **fixed), today
         ),
-        transactions=_transactions_frame(db, user_id, period, filters.account_id),
+        transactions=_transactions_frame(db, workspace_id, period, filters.account_id),
     )
 
 
 def _transactions_frame(
-    db: Session, user_id: int, period: Period, account_id: int | None
+    db: Session, workspace_id: int, period: Period, account_id: int | None
 ) -> pd.DataFrame:
     query = (
         select(
@@ -84,7 +86,7 @@ def _transactions_frame(
         .join(Account, Account.id == Transaction.account_id)
         .outerjoin(Category, Category.id == Transaction.category_id)
         .where(
-            Transaction.user_id == user_id,
+            Transaction.workspace_id == workspace_id,
             Transaction.date >= period.start_date,
             Transaction.date <= period.end_date,
         )

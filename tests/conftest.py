@@ -14,7 +14,7 @@ from app.db.session import get_db
 from app.main import app
 from app.models.user import User
 from app.schemas.user import UserCreate
-from app.services import users
+from app.services import users, workspaces
 
 TEST_DATABASE_URL = os.getenv(
     "TEST_DATABASE_URL",
@@ -55,6 +55,11 @@ def client(db: Session) -> Iterator[TestClient]:
 
 
 DEFAULT_PASSWORD = "senha-forte-123"
+
+
+def workspace_of(db: Session, user: User) -> int:
+    """Id do workspace pessoal (padrão) do usuário."""
+    return workspaces.default_workspace_id(db, user.id)
 
 
 @pytest.fixture

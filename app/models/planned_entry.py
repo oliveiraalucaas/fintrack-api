@@ -41,11 +41,15 @@ class PlannedEntry(TimestampMixin, Base):
             name="installment_range",
         ),
         CheckConstraint("kind <> 'receivable' OR person IS NOT NULL", name="receivable_person"),
-        Index("ix_planned_entries_user_id_due_date", "user_id", "due_date"),
+        Index("ix_planned_entries_workspace_id_due_date", "workspace_id", "due_date"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    workspace_id: Mapped[int] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
+    # quem lançou; fica vazio se a pessoa excluir a conta (o lançamento continua)
+    created_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
     kind: Mapped[PlannedKind] = mapped_column(_enum(PlannedKind, "planned_kind"))
     status: Mapped[PlannedStatus] = mapped_column(
         _enum(PlannedStatus, "planned_status"), default=PlannedStatus.PENDING

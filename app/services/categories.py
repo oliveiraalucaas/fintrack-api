@@ -27,23 +27,28 @@ DEFAULT_CATEGORIES: list[tuple[str, CategoryKind]] = [
 ]
 
 
-def add_default_categories(db: Session, user_id: int) -> None:
-    """Cria o conjunto inicial de categorias de um usuário novo (sem dar commit)."""
-    db.add_all(Category(user_id=user_id, name=name, kind=kind) for name, kind in DEFAULT_CATEGORIES)
+def add_default_categories(db: Session, workspace_id: int) -> None:
+    """Cria o conjunto inicial de categorias de um workspace novo (sem dar commit)."""
+    db.add_all(
+        Category(workspace_id=workspace_id, name=name, kind=kind)
+        for name, kind in DEFAULT_CATEGORIES
+    )
 
 
-def get_owned(db: Session, user_id: int, category_id: int) -> Category:
+def get_owned(db: Session, workspace_id: int, category_id: int) -> Category:
     category = db.scalar(
-        select(Category).where(Category.id == category_id, Category.user_id == user_id)
+        select(Category).where(Category.id == category_id, Category.workspace_id == workspace_id)
     )
     if category is None:
         raise NotFoundError("categoria não encontrada")
     return category
 
 
-def list_categories(db: Session, user_id: int) -> list[Category]:
+def list_categories(db: Session, workspace_id: int) -> list[Category]:
     query = (
-        select(Category).where(Category.user_id == user_id).order_by(Category.kind, Category.name)
+        select(Category)
+        .where(Category.workspace_id == workspace_id)
+        .order_by(Category.kind, Category.name)
     )
     return list(db.scalars(query))
 
@@ -56,8 +61,8 @@ def _commit_unique(db: Session) -> None:
         raise ConflictError("já existe uma categoria com esse nome") from exc
 
 
-def create_category(db: Session, user_id: int, data: CategoryCreate) -> Category:
-    category = Category(user_id=user_id, name=data.name, kind=data.kind)
+def create_category(db: Session, workspace_id: int, data: CategoryCreate) -> Category:
+    category = Category(workspace_id=workspace_id, name=data.name, kind=data.kind)
     db.add(category)
     _commit_unique(db)
     db.refresh(category)

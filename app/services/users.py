@@ -7,12 +7,12 @@ from sqlalchemy.orm import Session
 
 from app.core.google import GoogleIdentity
 from app.core.security import hash_password, verify_password
+from app.models.enums import WorkspaceRole
 from app.models.rate_limit import RateLimitBucket
 from app.models.user import User
+from app.models.workspace import Workspace, WorkspaceMember
 from app.schemas.user import UserCreate
-from app.services import rate_limit
-from app.services.categories import add_default_categories
-from app.services.categorization import add_default_rules
+from app.services import rate_limit, workspaces
 
 
 class EmailAlreadyRegisteredError(Exception):
@@ -38,11 +38,10 @@ def get_by_email(db: Session, email: str) -> User | None:
 
 
 def _new_user_with_defaults(db: Session, user: User) -> User:
+    """Grava o usuário novo com o workspace pessoal dele (sem dar commit)."""
     db.add(user)
     db.flush()
-    add_default_categories(db, user.id)
-    db.flush()
-    add_default_rules(db, user.id)
+    workspaces.add_workspace(db, user.id, workspaces.PERSONAL_NAME, default=True)
     return user
 
 
@@ -120,7 +119,8 @@ def login_with_google(db: Session, identity: GoogleIdentity) -> GoogleLoginResul
 
 
 def delete_user(db: Session, user: User) -> None:
-    """Exclui a conta e tudo dela (contas, transações, planejamento... vão em cascata).
+    """Exclui a conta e os workspaces de que ela é dona (contas, transações,
+    planejamento... vão em cascata).
 
     Apaga também o contador de tentativas de login por e-mail, a única outra tabela
     que guarda o e-mail da pessoa. Tokens já emitidos param de valer porque o usuário
@@ -131,5 +131,9 @@ def delete_user(db: Session, user: User) -> None:
             RateLimitBucket.key == f"{rate_limit.LOGIN_PER_ACCOUNT.name}:{user.email}"
         )
     )
+    owned = select(WorkspaceMember.workspace_id).where(
+        WorkspaceMember.user_id == user.id, WorkspaceMember.role == WorkspaceRole.OWNER
+    )
+    db.execute(delete(Workspace).where(Workspace.id.in_(owned)))
     db.delete(user)
     db.commit()

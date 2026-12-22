@@ -8,6 +8,7 @@ from app.models.salary import SalarySetting
 from app.models.statement_import import StatementImport
 from app.models.transaction import Transaction
 from app.models.user import User
+from app.models.workspace import Workspace, WorkspaceMember
 
 __all__ = [
     "Account",
@@ -20,4 +21,6 @@ __all__ = [
     "StatementImport",
     "Transaction",
     "User",
+    "Workspace",
+    "WorkspaceMember",
 ]

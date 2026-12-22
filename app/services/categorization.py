@@ -69,18 +69,18 @@ def compile_rule(rule: CategoryRule, kind: CategoryKind) -> CompiledRule:
 
 
 class Categorizer:
-    """Regras de um usuário já compiladas e ordenadas: maior prioridade e padrão mais longo
+    """Regras de um workspace já compiladas e ordenadas: maior prioridade e padrão mais longo
     primeiro (o mais específico ganha: 'mercado livre' antes de 'mercado')."""
 
     def __init__(self, rules: list[CompiledRule]) -> None:
         self.rules = sorted(rules, key=lambda r: (-r.priority, -len(r.pattern), r.rule_id))
 
     @classmethod
-    def for_user(cls, db: Session, user_id: int) -> "Categorizer":
+    def for_workspace(cls, db: Session, workspace_id: int) -> "Categorizer":
         rows = db.execute(
             select(CategoryRule, Category.kind)
             .join(Category, Category.id == CategoryRule.category_id)
-            .where(CategoryRule.user_id == user_id)
+            .where(CategoryRule.workspace_id == workspace_id)
         ).all()
         return cls([compile_rule(rule, kind) for rule, kind in rows])
 
@@ -106,14 +106,18 @@ def apply_rules(transaction: Transaction, categorizer: Categorizer) -> bool:
     return True
 
 
-def add_default_rules(db: Session, user_id: int) -> None:
-    """Cria as regras padrão de um usuário novo (as categorias padrão já precisam existir)."""
+def add_default_rules(db: Session, workspace_id: int) -> None:
+    """Cria as regras padrão de um workspace novo (as categorias padrão já precisam existir)."""
     categories = {
-        c.name: c.id for c in db.scalars(select(Category).where(Category.user_id == user_id))
+        c.name: c.id
+        for c in db.scalars(select(Category).where(Category.workspace_id == workspace_id))
     }
     db.add_all(
         CategoryRule(
-            user_id=user_id, category_id=categories[name], pattern=pattern, match_type=match_type
+            workspace_id=workspace_id,
+            category_id=categories[name],
+            pattern=pattern,
+            match_type=match_type,
         )
         for pattern, match_type, name in DEFAULT_RULES
         if name in categories

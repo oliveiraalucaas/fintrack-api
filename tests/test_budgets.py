@@ -11,6 +11,7 @@ from app.main import app
 from app.models import Account, Transaction, User
 from app.models.enums import AccountType
 from app.services.budgets import month_bounds
+from tests.conftest import workspace_of
 
 from .test_reports import TODAY, dataset  # noqa: F401  (reaproveita o conjunto de dados)
 
@@ -223,12 +224,13 @@ def test_budget_ignores_foreign_rows_even_if_inserted_directly(
     categoria (impossível pela API) não entra no meu gasto."""
     create_budget(client, auth_headers, category_ids["Lazer"], "100")
     intruder = make_user(email="intruso@example.com")
-    account = Account(user_id=intruder.id, name="X", type=AccountType.CHECKING)
+    intruder_ws = workspace_of(db, intruder)
+    account = Account(workspace_id=intruder_ws, name="X", type=AccountType.CHECKING)
     db.add(account)
     db.flush()
     db.add(
         Transaction(
-            user_id=intruder.id,
+            workspace_id=intruder_ws,
             account_id=account.id,
             category_id=category_ids["Lazer"],
             date=dt.date(2026, 11, 10),

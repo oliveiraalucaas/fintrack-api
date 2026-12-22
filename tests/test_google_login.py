@@ -28,7 +28,7 @@ from app.main import app
 from app.models.category import Category
 from app.models.user import User
 from app.services import users
-from tests.conftest import DEFAULT_PASSWORD
+from tests.conftest import DEFAULT_PASSWORD, workspace_of
 
 CLIENT_ID = "fintrack-teste.apps.googleusercontent.com"
 GOOGLE_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -102,7 +102,10 @@ def test_first_google_login_creates_account(
     assert user.google_sub == "google-123"
     assert user.hashed_password is None
     # conta nova pelo Google recebe as mesmas categorias padrão do cadastro
-    assert db.scalars(select(Category).where(Category.user_id == user.id)).first() is not None
+    assert (
+        db.scalars(select(Category).where(Category.workspace_id == workspace_of(db, user))).first()
+        is not None
+    )
 
 
 def test_second_google_login_reuses_account(
