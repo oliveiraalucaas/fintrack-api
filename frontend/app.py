@@ -5,9 +5,11 @@ A URL da API vem de FINTRACK_API_URL (padrão: a API de produção).
 """
 
 import datetime as dt
+import importlib
 import os
 import sys
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import altair as alt
@@ -16,8 +18,24 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from api_client import ApiError, FinTrackClient, api_url
-from formatting import brl, percent
+import api_client
+import formatting
+
+
+def reload_if_changed(module: ModuleType) -> None:
+    """O Streamlit Cloud troca os arquivos a cada deploy sem reiniciar o processo: o app.py
+    é relido a cada execução, mas um módulo local já importado ficaria na versão antiga (o
+    app novo chamando o cliente velho). Recarrega só quando o arquivo mudou: recarregar
+    sempre trocaria as classes (ApiError) no meio da execução de outras sessões."""
+    if getattr(module, "LOADED_MTIME", None) != Path(str(module.__file__)).stat().st_mtime_ns:
+        importlib.reload(module)
+
+
+reload_if_changed(api_client)
+reload_if_changed(formatting)
+
+from api_client import ApiError, FinTrackClient, api_url  # noqa: E402
+from formatting import brl, percent  # noqa: E402
 
 DEMO_EMAIL = "demo@fintrack.dev"
 DEMO_PASSWORD = "demo1234"  # noqa: S105 - conta pública de demonstração

@@ -1,6 +1,7 @@
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
+import api_client
 import httpx
 import pytest
 from streamlit.testing.v1 import AppTest
@@ -36,6 +37,45 @@ def run(target: Any) -> AppTest:
     exceptions = app.get("exception")
     assert not exceptions, [e.value for e in exceptions]
     return app
+
+
+@pytest.fixture
+def stale_client() -> Iterator[None]:
+    """O api_client de antes de um deploy, ainda em memória (sem o carimbo do arquivo
+    atual e sem workspace_id). Depois do teste, o módulo volta a ser o de antes."""
+
+    class StaleClient:
+        def __init__(self, token: str | None = None, base_url: str | None = None) -> None:
+            raise AssertionError("o app usou o cliente antigo")
+
+    saved = dict(vars(api_client))
+    api_client.FinTrackClient = StaleClient  # type: ignore[misc,assignment]
+    del api_client.LOADED_MTIME
+    yield
+    vars(api_client).update(saved)
+
+
+@pytest.mark.usefixtures("stale_client")
+def test_new_app_with_stale_client_in_memory(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    """Um deploy no Streamlit Cloud troca os arquivos sem reiniciar o processo: o
+    api_client antigo que ficou em memória não pode quebrar o app novo."""
+    run(logged_in(AppTest.from_file(APP)))
+
+    assert ("GET", "/accounts") in [(method, path) for method, path, _ in fake_api.calls]
+
+
+def test_unchanged_modules_are_not_reloaded(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    """Sem deploy, nada é recarregado: as classes continuam as mesmas para todas as
+    sessões (um ApiError recriado não seria pego pelo except de outra sessão)."""
+    error_class = api_client.ApiError
+
+    run(logged_in(AppTest.from_file(APP)))
+
+    assert api_client.ApiError is error_class
 
 
 def test_login_page_and_demo_login(fake_api: FakeApi) -> None:

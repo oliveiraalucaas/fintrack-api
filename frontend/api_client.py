@@ -1,12 +1,17 @@
 """Cliente HTTP da FinTrack API usado pela interface Streamlit."""
 
 import os
+from pathlib import Path
 from typing import Any
 
 import httpx
 
 DEFAULT_API_URL = "https://fintrack-api-psi.vercel.app"
 TIMEOUT = httpx.Timeout(30.0)
+
+# Carimbo do arquivo carregado: o app.py compara com o arquivo em disco e recarrega este
+# módulo quando um deploy o troca sem reiniciar o processo.
+LOADED_MTIME = Path(__file__).stat().st_mtime_ns
 
 
 class ApiError(Exception):
