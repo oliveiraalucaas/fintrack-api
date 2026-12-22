@@ -37,4 +37,4 @@ seed:  ## cria o usuário demo (demo@fintrack.dev / demo1234) com 6 meses de dad
 	.venv/bin/python -m app.scripts.seed
 
 frontend:  ## interface Streamlit apontando para a API local
-	cd frontend && python3 -m venv .venv && .venv/bin/pip install -q -r requirements-dev.txt && FINTRACK_API_URL=http://localhost:8000 .venv/bin/streamlit run app.py
+	cd frontend && python3 -m venv .venv && .venv/bin/pip install -q -r requirements-dev.txt && FINTRACK_API_URL=http://localhost:8000 FINTRACK_APP_URL=http://localhost:8501 .venv/bin/streamlit run app.py

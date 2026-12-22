@@ -16,6 +16,7 @@ PAGE_PATHS = {
     "Importar extrato": "importar",
     "Regras": "regras",
     "Exportar": "exportar",
+    "Membros": "membros",
 }
 
 

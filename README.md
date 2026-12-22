@@ -54,7 +54,7 @@ API REST de finanças pessoais em **Python + FastAPI**. Você importa o extrato 
 
 ## Interface web (Streamlit)
 
-A pasta [`frontend/`](frontend/) tem uma interface em **Streamlit** que consome a API: painel com indicadores, gráficos e metas, planejamento mensal com contas, parcelas e valores a receber, lista de transações com filtros, importação de extratos, sugestões de regras e exportação em Excel e PDF. Ela tem botões para entrar com a conta demo ou com o Google e está no ar em **https://lom-fintrack-api.streamlit.app** (Streamlit Community Cloud).
+A pasta [`frontend/`](frontend/) tem uma interface em **Streamlit** que consome a API: painel com indicadores, gráficos e metas, planejamento mensal com contas, parcelas e valores a receber, lista de transações com filtros, importação de extratos, sugestões de regras e exportação em Excel e PDF. Um seletor na barra lateral troca de workspace, e a página **Membros** gera os links de convite, muda papéis e cuida de sair, passar a posse e excluir o workspace; quem é leitor vê tudo sem os formulários de edição. Ela tem botões para entrar com a conta demo ou com o Google e está no ar em **https://lom-fintrack-api.streamlit.app** (Streamlit Community Cloud).
 
 ![Demonstração da interface: login demo, painel, transações, regras e exportação](docs/screenshots/demo.gif)
 
@@ -66,7 +66,7 @@ make frontend     # interface em http://localhost:8501 apontando para a API loca
 cd frontend && pip install -r requirements.txt && streamlit run app.py
 ```
 
-A URL da API vem de `FINTRACK_API_URL` (padrão: a API de produção). A interface tem os próprios testes (`frontend/tests`, com o `AppTest` do Streamlit e uma API falsa em memória), que rodam num job separado do CI.
+A URL da API vem de `FINTRACK_API_URL` (padrão: a API de produção), e a da própria interface, usada nos links de convite (`/?convite=...`), de `FINTRACK_APP_URL` (padrão: a interface de produção). A interface tem os próprios testes (`frontend/tests`, com o `AppTest` do Streamlit e uma API falsa em memória), que rodam num job separado do CI.
 
 **Login com o Google na interface:** o Streamlit faz o fluxo OpenID Connect (`st.login`) e entrega o ID token para a API, que devolve o JWT dela. A configuração fica em `.streamlit/secrets.toml` (veja [`secrets.toml.example`](frontend/.streamlit/secrets.toml.example)); sem ela o botão não aparece. No Google Cloud, a tela de consentimento usa como página inicial a interface e, como política e termos, `/privacidade` e `/termos` da API (domínios autorizados: `lom-fintrack-api.streamlit.app` e `fintrack-api-psi.vercel.app`).
 
@@ -231,7 +231,7 @@ Os previews estão desativados (`ignoreCommand` em `vercel.json`): a validação
   - [x] Dados por workspace, papéis (dono, admin, editor, leitor) e salário por membro
   - [x] Membros e convites por link
   - [x] Planejamento a dois: renda por pessoa e "lançado por" na API
-  - [ ] Interface: seletor de workspace, página de membros, aceite do convite e "lançado por"
+  - [x] Interface: seletor de workspace, página de membros, aceite do convite e "lançado por"
   - [ ] Regras de exclusão de conta com workspace compartilhado e demo compartilhado
 
 ## Licença

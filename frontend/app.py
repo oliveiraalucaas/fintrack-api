@@ -5,6 +5,7 @@ A URL da API vem de FINTRACK_API_URL (padrão: a API de produção).
 """
 
 import datetime as dt
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,15 @@ STATUS_LABEL = {
     "warning": ":orange[perto do limite]",
     "exceeded": ":red[estourou]",
 }
+ROLE_LABEL = {"owner": "dono", "admin": "admin", "editor": "editor", "viewer": "leitor"}
+ROLE_HELP = {
+    "admin": "Admin: lança, edita e gerencia membros e convites",
+    "editor": "Editor: lança e edita",
+    "viewer": "Leitor: só consulta",
+}
+ROLE_RANK = {"viewer": 0, "editor": 1, "admin": 2, "owner": 3}
+DEFAULT_APP_URL = "https://lom-fintrack-api.streamlit.app"
+READ_ONLY = "Você é **leitor** neste workspace: pode consultar tudo, mas não alterar."
 # eixo em reais no formato brasileiro: 8000 -> 8.000
 BRL_AXIS = alt.Axis(labelExpr="replace(format(datum.value, ',.0f'), ',', '.')")
 
@@ -92,7 +102,9 @@ def table(frame: pd.DataFrame, wide: str = "Descrição") -> None:
 
 
 def client() -> FinTrackClient:
-    return FinTrackClient(token=st.session_state.get("token"))
+    return FinTrackClient(
+        token=st.session_state.get("token"), workspace_id=st.session_state.get("workspace_id")
+    )
 
 
 def call(fn: Any, *args: Any, **kwargs: Any) -> Any:
@@ -106,6 +118,111 @@ def call(fn: Any, *args: Any, **kwargs: Any) -> Any:
             st.rerun()
         st.error(exc.detail)
         st.stop()
+
+
+# ------------------------------------------------------------------ workspaces
+
+
+def load_workspaces(refresh: bool = False) -> list[dict[str, Any]]:
+    """Workspaces da pessoa, guardados na sessão (recarregados quando mudam)."""
+    if refresh or "workspaces" not in st.session_state:
+        api = FinTrackClient(token=st.session_state.get("token"))
+        st.session_state["workspaces"] = list(call(api.get, "/workspaces"))
+    workspaces: list[dict[str, Any]] = st.session_state["workspaces"]
+    return workspaces
+
+
+def current_workspace() -> dict[str, Any]:
+    by_id = {w["id"]: w for w in load_workspaces()}
+    return by_id.get(st.session_state.get("workspace_id"), {"role": "viewer", "name": ""})
+
+
+def can(needed: str) -> bool:
+    return ROLE_RANK[current_workspace()["role"]] >= ROLE_RANK[needed]
+
+
+def can_edit() -> bool:
+    return can("editor")
+
+
+def switch_workspace(workspace_id: int | None, notice: str | None = None) -> None:
+    """Troca de workspace na próxima execução (o seletor já foi desenhado nesta)."""
+    load_workspaces(refresh=True)
+    st.session_state["switch_to"] = workspace_id
+    if notice:
+        st.session_state["notice"] = notice
+    st.rerun()
+
+
+def workspace_picker() -> None:
+    workspaces = load_workspaces()
+    options = [w["id"] for w in workspaces]
+    if "switch_to" in st.session_state:
+        st.session_state["workspace_id"] = st.session_state.pop("switch_to")
+    if st.session_state.get("workspace_id") not in options:
+        default = next((w["id"] for w in workspaces if w["is_default"]), options[0])
+        st.session_state["workspace_id"] = default
+    by_id = {w["id"]: w for w in workspaces}
+    st.selectbox(
+        "Workspace",
+        options,
+        format_func=lambda i: f"{by_id[i]['name']} · {ROLE_LABEL[by_id[i]['role']]}",
+        key="workspace_id",
+    )
+
+
+def invite_url(token: str) -> str:
+    base = os.getenv("FINTRACK_APP_URL", DEFAULT_APP_URL).rstrip("/")
+    return f"{base}/?convite={token}"
+
+
+def discard_invite() -> None:
+    st.session_state.pop("invite_token", None)
+    if "convite" in st.query_params:
+        del st.query_params["convite"]
+
+
+def invite_banner() -> None:
+    """Convite aberto pelo link: mostra para onde leva e deixa aceitar."""
+    token = st.session_state.get("invite_token")
+    if not token:
+        return
+    api = client()
+    with st.container(border=True):
+        try:
+            preview = api.post("/invites/preview", {"token": token})
+        except ApiError as exc:
+            st.error(f"Não deu para usar este convite: {exc.detail}")
+            if st.button("Fechar aviso do convite"):
+                discard_invite()
+                st.rerun()
+            return
+        who = preview["invited_by_name"] or "Alguém"
+        st.markdown(
+            f"**{who}** convidou você para o workspace **{preview['workspace_name']}** "
+            f"como **{ROLE_LABEL[preview['role']]}**."
+        )
+        accept_col, later_col = st.columns(2)
+        if accept_col.button("Aceitar convite", type="primary", width="stretch"):
+            try:
+                joined = api.post("/invites/accept", {"token": token})
+            except ApiError as exc:
+                st.error(exc.detail)
+                return
+            discard_invite()
+            switch_workspace(joined["id"], f"Você entrou no workspace {joined['name']}.")
+        if later_col.button("Agora não", width="stretch"):
+            discard_invite()
+            st.rerun()
+
+
+def author_column(rows: list[dict[str, Any]]) -> list[str] | None:
+    """Nomes de quem lançou, só quando há mais gente lançando além de você."""
+    me = st.session_state.get("user", {}).get("full_name")
+    names = [r.get("created_by_name") for r in rows]
+    if not any(name and name != me for name in names):
+        return None
+    return [name or "—" for name in names]
 
 
 def login(email: str, password: str) -> None:
@@ -175,6 +292,12 @@ def login_page() -> None:
     st.caption("Importe extratos, categorize gastos automaticamente e acompanhe suas metas.")
     if farewell := st.session_state.pop("farewell", None):
         st.success(farewell)
+    if st.session_state.get("invite_token"):
+        st.info(
+            "Você recebeu um convite para um workspace. Entre (ou crie a conta) com o e-mail "
+            "que recebeu o convite para aceitar. Se entrar com o Google, abra o link do "
+            "convite de novo depois de entrar."
+        )
     left, right = st.columns(2, gap="large")
     with left:
         st.subheader("Entrar")
@@ -362,18 +485,19 @@ def transactions_page() -> None:
     names = categories()
     account_names = {a["id"]: a["name"] for a in accounts()}
     frame = pd.DataFrame(result["items"])
-    table(
-        pd.DataFrame(
-            {
-                "Descrição": frame["description"],
-                "Valor": frame["amount"].map(brl),
-                "Data": pd.to_datetime(frame["date"]).dt.strftime("%d/%m/%Y"),
-                "Categoria": frame["category_id"].map(names).fillna("Sem categoria"),
-                "Origem": frame["categorized_by"].map({"rule": "regra", "manual": "manual"}),
-                "Conta": frame["account_id"].map(account_names),
-            }
-        )
+    shown = pd.DataFrame(
+        {
+            "Descrição": frame["description"],
+            "Valor": frame["amount"].map(brl),
+            "Data": pd.to_datetime(frame["date"]).dt.strftime("%d/%m/%Y"),
+            "Categoria": frame["category_id"].map(names).fillna("Sem categoria"),
+            "Origem": frame["categorized_by"].map({"rule": "regra", "manual": "manual"}),
+            "Conta": frame["account_id"].map(account_names),
+        }
     )
+    if (authors := author_column(result["items"])) is not None:
+        shown["Lançado por"] = authors
+    table(shown)
 
 
 def import_page() -> None:
@@ -387,8 +511,10 @@ def import_page() -> None:
         st.info("Crie uma conta primeiro (POST /accounts).")
         return
     by_name = {a["name"]: a["id"] for a in account_list}
-    account = st.selectbox("Conta de destino", list(by_name))
-    uploaded = st.file_uploader("Arquivo", type=["csv", "ofx", "txt"])
+    uploaded = None
+    if can_edit():
+        account = st.selectbox("Conta de destino", list(by_name))
+        uploaded = st.file_uploader("Arquivo", type=["csv", "ofx", "txt"])
     if uploaded is not None and st.button("Importar", type="primary"):
         result = call(
             client().upload_statement, by_name[account], uploaded.name, uploaded.getvalue()
@@ -416,6 +542,8 @@ def import_page() -> None:
         hide_index=True,
         width="stretch",
     )
+    if not can_edit():
+        return
     to_undo = st.selectbox(
         "Desfazer importação", frame["id"].tolist(), format_func=lambda i: f"#{i}"
     )
@@ -440,7 +568,7 @@ def rules_page() -> None:
                 f"({suggestion['occurrences']} transações)"
             )
             st.caption("Exemplos: " + ", ".join(suggestion["examples"]))
-            if st.button("Criar regra e recategorizar", key=f"accept-{index}"):
+            if can_edit() and st.button("Criar regra e recategorizar", key=f"accept-{index}"):
                 payload = {k: suggestion[k] for k in ("pattern", "match_type", "category_id")}
                 call(client().post, "/rules", payload)
                 updated = call(client().post, "/transactions/recategorize")
@@ -530,6 +658,14 @@ def entry_label(entry: dict[str, Any]) -> str:
     return " · ".join(parts)
 
 
+def salary_note(data: dict[str, Any]) -> str:
+    members = data.get("salary_by_member") or []
+    if len(members) > 1:
+        parts = " + ".join(f"{m['full_name']} {brl(m['amount'])}" for m in members)
+        return f"Inclui os salários fixos: {parts}"
+    return f"Inclui o salário fixo de {brl(data['salary'])}"
+
+
 def entries_frame(entries: list[dict[str, Any]], receivable: bool = False) -> pd.DataFrame:
     """O que importa primeiro (cabe na tela do celular); os detalhes depois."""
     rows = []
@@ -554,7 +690,10 @@ def entries_frame(entries: list[dict[str, Any]], receivable: bool = False) -> pd
                 "Previsto": brl(e["expected_amount"]),
             }
         rows.append(row)
-    return pd.DataFrame(rows)
+    frame = pd.DataFrame(rows)
+    if (authors := author_column(entries)) is not None:
+        frame["Lançado por"] = authors
+    return frame
 
 
 def planning_page() -> None:
@@ -575,11 +714,7 @@ def planning_page() -> None:
     metric_grid(
         "plan",
         [
-            (
-                "Entradas do mês",
-                brl(data["total_income"]),
-                f"Inclui o salário fixo de {brl(data['salary'])}",
-            ),
+            ("Entradas do mês", brl(data["total_income"]), salary_note(data)),
             (
                 "Renda total",
                 brl(data["total_with_receivables"]),
@@ -608,6 +743,7 @@ def planning_page() -> None:
         st.info("Nenhuma despesa lançada neste mês.")
     else:
         table(entries_frame(data["expenses"]))
+    if data["expenses"] and can_edit():
         with st.form("plan-status"):
             st.markdown("**Alterar status**")
             by_label = {entry_label(e): e for e in data["expenses"]}
@@ -633,6 +769,7 @@ def planning_page() -> None:
             st.info("Nenhum valor pendente.")
         else:
             table(entries_frame(data["receivables"], receivable=True), wide="Descrição")
+        if data["receivables"] and can_edit():
             with st.form("plan-received"):
                 by_label = {entry_label(r): r for r in data["receivables"]}
                 chosen = st.selectbox("Valor a receber", list(by_label))
@@ -680,6 +817,8 @@ def planning_page() -> None:
         )
         st.altair_chart(chart, width="stretch")
 
+    if not can_edit():
+        return
     st.subheader("Adicionar registro")
     entry_tab, receivable_tab = st.tabs(["Lançamento", "A receber"])
     with entry_tab:
@@ -691,13 +830,23 @@ def planning_page() -> None:
 def salary_section(month: str) -> None:
     status = call(client().get, "/planning/salary", month=month)
     current = status["current"]
-    title = f"Salário fixo: {brl(current['amount'])}" if current else "Salário fixo: não definido"
-    with st.expander(title, expanded=current is None):
+    title = (
+        f"Seu salário fixo: {brl(current['amount'])}"
+        if current
+        else "Seu salário fixo: não definido"
+    )
+    with st.expander(title, expanded=current is None and can_edit()):
         if current:
             st.caption(
                 f"Pago todo dia {current['pay_day']}, valendo desde "
                 f"{month_label(current['effective_from'])}."
             )
+        if not can_edit():
+            return
+        st.caption(
+            "Num workspace dividido, cada pessoa salva o próprio salário, e a renda do mês "
+            "soma o de todos."
+        )
         with st.form("plan-salary"):
             c1, c2 = st.columns([2, 1])
             amount = c1.number_input(
@@ -801,6 +950,171 @@ def receivable_form() -> None:
             st.rerun()
 
 
+# ------------------------------------------------------------------ membros
+
+
+def members_page() -> None:
+    workspace = current_workspace()
+    path = f"/workspaces/{workspace['id']}"
+    my_role = workspace["role"]
+    me = st.session_state.get("user", {}).get("id")
+    st.header("Membros")
+    st.caption(
+        f"Workspace **{workspace['name']}** · seu papel: **{ROLE_LABEL[my_role]}**. "
+        "Quem participa vê os dados do workspace; o papel decide o que cada um pode fazer."
+    )
+    members = call(client().get, f"{path}/members")
+    table(
+        pd.DataFrame(
+            {
+                "Nome": [m["full_name"] for m in members],
+                "Papel": [ROLE_LABEL[m["role"]] for m in members],
+                "E-mail": [m["email"] for m in members],
+            }
+        ),
+        wide="Nome",
+    )
+    below = [r for r in ("admin", "editor", "viewer") if ROLE_RANK[r] < ROLE_RANK[my_role]]
+    if can("admin"):
+        invite_section(path, below)
+        manage_members_section(path, members, below, me)
+    workspace_settings_section(workspace, members, me)
+    new_workspace_section()
+
+
+def invite_section(path: str, roles: list[str]) -> None:
+    st.subheader("Convidar alguém")
+    with st.form("invite", clear_on_submit=True):
+        email = st.text_input("E-mail da pessoa")
+        role = st.selectbox(
+            "Papel",
+            roles,
+            index=roles.index("editor") if "editor" in roles else 0,
+            format_func=ROLE_HELP.get,
+        )
+        if st.form_submit_button("Gerar link do convite", type="primary"):
+            created = call(client().post, f"{path}/invites", {"email": email, "role": role})
+            st.session_state["invite_link"] = {
+                "path": path,
+                "email": created["email"],
+                "url": invite_url(created["token"]),
+            }
+    link = st.session_state.get("invite_link")
+    if link and link["path"] == path:
+        st.success(
+            f"Convite criado para **{link['email']}**. Mande este link para a pessoa: ele vale "
+            "7 dias, uma vez só, e só funciona entrando com esse e-mail."
+        )
+        st.code(link["url"], language=None)
+
+    invites = call(client().get, f"{path}/invites")
+    if not invites:
+        return
+    st.markdown("**Convites pendentes**")
+    table(
+        pd.DataFrame(
+            {
+                "E-mail": [i["email"] for i in invites],
+                "Papel": [ROLE_LABEL[i["role"]] for i in invites],
+                "Vale até": [
+                    dt.datetime.fromisoformat(i["expires_at"]).strftime("%d/%m/%Y") for i in invites
+                ],
+            }
+        ),
+        wide="E-mail",
+    )
+    by_email = {i["email"]: i["id"] for i in invites}
+    cols = st.columns([3, 1], vertical_alignment="bottom")
+    chosen = cols[0].selectbox("Cancelar convite", list(by_email))
+    if cols[1].button("Cancelar", width="stretch"):
+        call(client().delete, f"{path}/invites/{by_email[chosen]}")
+        st.toast("Convite cancelado: o link parou de valer")
+        st.rerun()
+
+
+def manage_members_section(
+    path: str, members: list[dict[str, Any]], roles: list[str], me: int | None
+) -> None:
+    """Quem você pode mudar ou remover: só quem está abaixo do seu papel."""
+    my_rank = ROLE_RANK[current_workspace()["role"]]
+    editable = [m for m in members if m["user_id"] != me and ROLE_RANK[m["role"]] < my_rank]
+    if not editable:
+        return
+    st.subheader("Gerenciar membros")
+    by_name = {f"{m['full_name']} ({ROLE_LABEL[m['role']]})": m for m in editable}
+    with st.form("member-role"):
+        chosen = st.selectbox("Membro", list(by_name))
+        role = st.selectbox("Novo papel", roles, format_func=ROLE_HELP.get)
+        if st.form_submit_button("Mudar papel"):
+            call(client().patch, f"{path}/members/{by_name[chosen]['user_id']}", {"role": role})
+            st.toast("Papel atualizado")
+            st.rerun()
+    cols = st.columns([3, 1], vertical_alignment="bottom")
+    removed = cols[0].selectbox("Remover do workspace", list(by_name))
+    if cols[1].button("Remover", width="stretch"):
+        call(client().delete, f"{path}/members/{by_name[removed]['user_id']}")
+        st.toast("Membro removido")
+        st.rerun()
+
+
+def workspace_settings_section(
+    workspace: dict[str, Any], members: list[dict[str, Any]], me: int | None
+) -> None:
+    path = f"/workspaces/{workspace['id']}"
+    owner = workspace["role"] == "owner"
+    st.subheader("Este workspace")
+    if not workspace["is_default"] and st.button("Abrir este workspace ao entrar"):
+        call(client().put, f"{path}/default")
+        switch_workspace(workspace["id"], f"{workspace['name']} agora abre ao entrar.")
+    if can("admin"):
+        with st.form("workspace-rename"):
+            name = st.text_input("Nome do workspace", value=workspace["name"], max_chars=60)
+            if st.form_submit_button("Renomear"):
+                call(client().patch, path, {"name": name})
+                switch_workspace(workspace["id"], "Workspace renomeado.")
+    if not owner:
+        with st.expander("Sair do workspace"):
+            st.caption("Você deixa de ver os dados dele. O que você lançou continua lá.")
+            if st.button("Sair deste workspace", type="primary"):
+                call(client().delete, f"{path}/members/{me}")
+                switch_workspace(None, f"Você saiu do workspace {workspace['name']}.")
+        return
+    others = {m["full_name"]: m["user_id"] for m in members if m["user_id"] != me}
+    if others:
+        with st.expander("Passar a posse"):
+            st.caption("A pessoa escolhida vira dona; você continua como admin.")
+            new_owner = st.selectbox("Novo dono", list(others))
+            if st.button("Passar a posse", type="primary"):
+                call(client().post, f"{path}/transfer", {"user_id": others[new_owner]})
+                switch_workspace(workspace["id"], f"{new_owner} agora é dono do workspace.")
+    with st.expander("Excluir workspace"):
+        if len(load_workspaces()) == 1:
+            st.caption("É o seu único workspace: crie outro antes de excluir este.")
+            return
+        st.warning("Apaga o workspace e todos os dados dele, para todos os membros.")
+        typed = st.text_input("Digite o nome do workspace para confirmar")
+        if st.button(
+            "Excluir workspace",
+            type="primary",
+            disabled=typed.strip() != workspace["name"],
+        ):
+            call(client().delete, path)
+            switch_workspace(None, f"Workspace {workspace['name']} excluído.")
+
+
+def new_workspace_section() -> None:
+    with st.expander("Criar outro workspace"):
+        st.caption(
+            "Um ambiente separado, com contas, categorias e planejamento próprios "
+            '(ex.: "Casa", para dividir com o cônjuge).'
+        )
+        with st.form("workspace-new", clear_on_submit=True):
+            name = st.text_input("Nome", max_chars=60)
+            if st.form_submit_button("Criar workspace"):
+                created = call(client().post, "/workspaces", {"name": name})
+                switch_workspace(created["id"], f"Workspace {created['name']} criado.")
+
+
 # título -> (página, caminho na URL, ícone)
 PAGES = {
     "Painel": (dashboard, "painel", ":material/dashboard:"),
@@ -809,6 +1123,7 @@ PAGES = {
     "Importar extrato": (import_page, "importar", ":material/upload_file:"),
     "Regras": (rules_page, "regras", ":material/rule:"),
     "Exportar": (export_page, "exportar", ":material/download:"),
+    "Membros": (members_page, "membros", ":material/group:"),
 }
 
 
@@ -818,8 +1133,9 @@ def delete_account_section(user: dict[str, Any]) -> None:
             st.caption("A conta demo é pública e não pode ser excluída.")
             return
         st.warning(
-            "Apaga a sua conta e todos os dados dela (contas, transações, planejamento, "
-            "salário...). Não dá para desfazer."
+            "Apaga a sua conta e os workspaces de que você é dono, com todos os dados deles "
+            "(contas, transações, planejamento, salário...). Nos workspaces de outras pessoas, "
+            "você sai. Não dá para desfazer."
         )
         confirm = st.text_input("Digite EXCLUIR para confirmar", key="delete_confirm")
         if st.button(
@@ -839,6 +1155,8 @@ def delete_account_section(user: dict[str, Any]) -> None:
 
 def main() -> None:
     st.markdown(MOBILE_CSS, unsafe_allow_html=True)
+    if token := st.query_params.get("convite"):
+        st.session_state["invite_token"] = token  # guardado até entrar e aceitar
     google_session()
     if not st.session_state.get("token"):
         # Os endereços das páginas também existem deslogado (mostrando o login):
@@ -860,10 +1178,16 @@ def main() -> None:
         ],
         position="top",
     )
+    # ao trocar de página, recarrega os workspaces: o papel pode ter mudado (outra pessoa
+    # pode ter promovido, rebaixado ou removido você)
+    if st.session_state.get("last_page") != page.url_path:
+        st.session_state["last_page"] = page.url_path
+        st.session_state.pop("workspaces", None)
     user = st.session_state.get("user", {})
     with st.sidebar:
         st.title("FinTrack")
         st.caption(f"Olá, {user.get('full_name', '')}")
+        workspace_picker()
         if st.button("Sair", width="stretch"):
             via_google = st.session_state.get("via_google")
             st.session_state.clear()
@@ -874,6 +1198,9 @@ def main() -> None:
         delete_account_section(user)
     if notice := st.session_state.pop("notice", None):
         st.success(notice)
+    invite_banner()
+    if not can_edit():
+        st.info(READ_ONLY)
     page.run()
 
 

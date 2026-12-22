@@ -34,6 +34,7 @@ services:
     container_name: fintrack-frontend
     environment:
       FINTRACK_API_URL: http://api:8000
+      FINTRACK_APP_URL: http://localhost:${FRONTEND_PORT:-8501}
     ports:
       - "127.0.0.1:${FRONTEND_PORT:-8501}:8501"
     depends_on:

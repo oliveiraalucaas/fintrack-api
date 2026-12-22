@@ -31,12 +31,22 @@ def _detail(response: httpx.Response) -> str:
 
 
 class FinTrackClient:
-    def __init__(self, token: str | None = None, base_url: str | None = None) -> None:
+    def __init__(
+        self,
+        token: str | None = None,
+        base_url: str | None = None,
+        workspace_id: int | None = None,
+    ) -> None:
         self.base_url = base_url or api_url()
         self.token = token
+        self.workspace_id = workspace_id
 
     def _headers(self) -> dict[str, str]:
-        return {"Authorization": f"Bearer {self.token}"} if self.token else {}
+        headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
+        if self.workspace_id is not None:
+            # em que workspace agir; sem ele, a API usa o workspace padrão da pessoa
+            headers["X-Workspace-Id"] = str(self.workspace_id)
+        return headers
 
     def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
         try:
