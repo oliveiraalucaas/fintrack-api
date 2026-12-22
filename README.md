@@ -25,7 +25,7 @@ API REST de finanças pessoais em **Python + FastAPI**. Você importa o extrato 
 - **Workspaces** (`/workspaces`): os dados ficam em ambientes separados. Todo cadastro ganha o workspace "Pessoal", e dá para criar outros (ex.: "Casa") com contas, categorias, regras, metas e planejamento próprios
   - Cada membro tem um papel: **dono**, **admin**, **editor** ou **leitor** (leitor só consulta; editor para cima lança e edita)
   - O cabeçalho `X-Workspace-Id` escolhe o workspace de cada requisição; sem ele, vale o padrão da pessoa
-  - Transações, lançamentos e importações guardam quem lançou, e o salário fixo é de cada membro: a renda do mês soma o de todos
+  - **Planejamento a dois**: transações, lançamentos e importações mostram quem lançou (`created_by_name`, com filtro `created_by` nos lançamentos), e o salário fixo é de cada membro: o resumo do mês soma o de todos e mostra o de cada um (`salary_by_member`). Quem sai do workspace leva o salário junto
   - **Convites por link** (`POST /workspaces/{id}/invites`): valem 7 dias, uma vez só e só para o e-mail convidado. Também dá para mudar papéis, remover membros, sair, transferir a posse e excluir o workspace
 - **Exclusão de conta** (`DELETE /users/me`): apaga a conta e os workspaces de que ela é dona, com todos os dados em cascata, além do contador de login por e-mail. Quem é dono de um workspace com outros membros precisa transferir a posse antes (409), e a conta demo é protegida. [Política de privacidade](https://fintrack-api-psi.vercel.app/privacidade) e [termos de uso](https://fintrack-api-psi.vercel.app/termos) servidos pela própria API
 - **Rate limiting**: login (10/min por IP e 30 a cada 15 min por e-mail), cadastro (5/h por IP) e importação (30/h por usuário), com resposta 429 e `Retry-After`
@@ -230,8 +230,8 @@ Os previews estão desativados (`ignoreCommand` em `vercel.json`): a validação
 - [ ] Workspaces compartilhados (ex.: um casal controlando os gastos juntos)
   - [x] Dados por workspace, papéis (dono, admin, editor, leitor) e salário por membro
   - [x] Membros e convites por link
-  - [ ] Planejamento a dois: renda por pessoa e "lançado por" na interface
-  - [ ] Interface: seletor de workspace e página de membros
+  - [x] Planejamento a dois: renda por pessoa e "lançado por" na API
+  - [ ] Interface: seletor de workspace, página de membros, aceite do convite e "lançado por"
   - [ ] Regras de exclusão de conta com workspace compartilhado e demo compartilhado
 
 ## Licença

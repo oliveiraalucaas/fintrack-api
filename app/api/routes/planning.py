@@ -60,9 +60,12 @@ def list_entries(
     kind: PlannedKind | None = None,
     status_: Annotated[PlannedStatus | None, Query(alias="status")] = None,
     person: Annotated[str | None, Query(max_length=80)] = None,
+    created_by: Annotated[
+        int | None, Query(description="Só os lançamentos feitos por este membro (user_id)")
+    ] = None,
 ) -> list[PlannedEntryRead]:
     entries = planning.list_entries(
-        db, ws.id, month=month, kind=kind, status=status_, person=person
+        db, ws.id, month=month, kind=kind, status=status_, person=person, created_by=created_by
     )
     return [PlannedEntryRead.model_validate(e) for e in entries]
 

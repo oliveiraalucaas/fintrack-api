@@ -1,7 +1,12 @@
+from typing import TYPE_CHECKING
+
 from sqlalchemy import ForeignKey, Integer, String
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin
+
+if TYPE_CHECKING:
+    from app.models.user import User
 
 
 class StatementImport(TimestampMixin, Base):
@@ -24,3 +29,8 @@ class StatementImport(TimestampMixin, Base):
     imported_count: Mapped[int] = mapped_column(Integer)
     duplicate_count: Mapped[int] = mapped_column(Integer)
     error_count: Mapped[int] = mapped_column(Integer)
+    created_by: Mapped["User | None"] = relationship(lazy="selectin")
+
+    @property
+    def created_by_name(self) -> str | None:
+        return self.created_by.full_name if self.created_by is not None else None

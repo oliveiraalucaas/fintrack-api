@@ -60,6 +60,8 @@ class TransactionRead(BaseModel):
     categorized_by: CategorizedBy | None = Field(
         description="manual: escolhida pelo usuário; rule: aplicada por uma regra"
     )
+    created_by_id: int | None = Field(description="Quem lançou (None se a pessoa saiu)")
+    created_by_name: str | None
     created_at: datetime
 
 

@@ -19,7 +19,9 @@ from app.models.category import Category
 from app.models.enums import CategoryKind, PlannedKind, PlannedStatus
 from app.models.planned_entry import PlannedEntry
 from app.models.salary import SalarySetting
+from app.models.user import User
 from app.schemas.planning import (
+    MemberSalary,
     MonthBalance,
     PersonTotal,
     PlannedEntryCreate,
@@ -164,6 +166,7 @@ def list_entries(
     kind: PlannedKind | None = None,
     status: PlannedStatus | None = None,
     person: str | None = None,
+    created_by: int | None = None,
 ) -> list[PlannedEntry]:
     query = _base_query(workspace_id)
     if month:
@@ -173,6 +176,8 @@ def list_entries(
         query = query.where(PlannedEntry.kind == kind)
     if status:
         query = query.where(PlannedEntry.status == status)
+    if created_by is not None:
+        query = query.where(PlannedEntry.created_by_id == created_by)
     if person:
         query = query.where(func.lower(PlannedEntry.person) == person.strip().lower())
     return list(db.scalars(query.order_by(PlannedEntry.due_date, PlannedEntry.id)))
@@ -222,17 +227,34 @@ def _salary_in(settings: list[SalarySetting], month: str) -> SalarySetting | Non
     return current
 
 
-def _salary_amount(settings: list[SalarySetting], month: str) -> Decimal:
-    """Soma do salário que vale no mês para cada membro (cada um tem o próprio histórico)."""
+def _salaries_in(settings: list[SalarySetting], month: str) -> list[SalarySetting]:
+    """O registro que vale no mês para cada membro (cada um tem o próprio histórico)."""
     by_member: dict[int, list[SalarySetting]] = defaultdict(list)
     for setting in settings:
         by_member[setting.user_id].append(setting)
-    total = ZERO
-    for member_settings in by_member.values():
-        current = _salary_in(member_settings, month)
-        if current is not None:
-            total += current.amount
-    return total
+    current = (_salary_in(member_settings, month) for member_settings in by_member.values())
+    return [setting for setting in current if setting is not None and setting.amount > 0]
+
+
+def _salary_amount(settings: list[SalarySetting], month: str) -> Decimal:
+    """Soma do salário que vale no mês, somando o de cada membro."""
+    return sum((s.amount for s in _salaries_in(settings, month)), ZERO)
+
+
+def _salary_by_member(db: Session, settings: list[SalarySetting], month: str) -> list[MemberSalary]:
+    current = _salaries_in(settings, month)
+    names = dict(
+        db.execute(
+            select(User.id, User.full_name).where(User.id.in_([s.user_id for s in current]))
+        ).all()
+    )
+    members = [
+        MemberSalary(
+            user_id=s.user_id, full_name=names[s.user_id], amount=s.amount, pay_day=s.pay_day
+        )
+        for s in current
+    ]
+    return sorted(members, key=lambda m: (-m.amount, m.full_name))
 
 
 def _salary_read(setting: SalarySetting) -> SalaryRead:
@@ -320,6 +342,7 @@ def summary(db: Session, workspace_id: int, month: str) -> PlanningSummary:
         month=month,
         available_months=_available_months(db, workspace_id),
         salary=salary,
+        salary_by_member=_salary_by_member(db, salaries, month),
         total_income=total_income,
         receivables_total=receivables_total,
         total_with_receivables=total_with_receivables,
