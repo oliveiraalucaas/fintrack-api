@@ -4,10 +4,29 @@ from typing import Any
 import httpx
 import pytest
 from streamlit.testing.v1 import AppTest
+from streamlit.util import calc_hash
 
 from tests.conftest import APP, FakeApi
 
-PAGES = ["Painel", "Planejamento", "Transações", "Importar extrato", "Regras", "Exportar"]
+# título do menu -> caminho na URL (o mesmo de PAGES em app.py)
+PAGE_PATHS = {
+    "Painel": "painel",
+    "Planejamento": "planejamento",
+    "Transações": "transacoes",
+    "Importar extrato": "importar",
+    "Regras": "regras",
+    "Exportar": "exportar",
+}
+
+
+def open_page(app: AppTest, title: str) -> AppTest:
+    """Abre uma página do menu como um clique faria.
+
+    O AppTest.switch_page só acha páginas que são arquivos; as nossas são funções
+    (st.Page(callable)), que o Streamlit identifica pelo hash do caminho na URL.
+    """
+    app._page_hash = calc_hash(PAGE_PATHS[title])
+    return run(app)
 
 
 def run(target: Any) -> AppTest:
@@ -43,13 +62,13 @@ def test_wrong_password_shows_error(fake_api: FakeApi) -> None:
     assert app.error[0].value == "e-mail ou senha incorretos"
 
 
-@pytest.mark.parametrize("page", PAGES)
+@pytest.mark.parametrize("page", list(PAGE_PATHS))
 def test_every_page_renders(
     fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest], page: str
 ) -> None:
     app = run(logged_in(AppTest.from_file(APP)))
 
-    run(app.sidebar.radio[0].set_value(page))
+    open_page(app, page)
 
     assert app.header[0].value.startswith(page.split()[0])
     assert not app.error
@@ -71,7 +90,7 @@ def test_accepting_suggestion_creates_rule_and_recategorizes(
     fake_api.routes[("POST", "/rules")] = {"id": 99}
     fake_api.routes[("POST", "/transactions/recategorize")] = {"examined": 3, "updated": 3}
     app = run(logged_in(AppTest.from_file(APP)))
-    run(app.sidebar.radio[0].set_value("Regras"))
+    open_page(app, "Regras")
 
     run(next(b for b in app.button if b.label == "Criar regra e recategorizar").click())
 
@@ -102,7 +121,7 @@ def test_transactions_page_formats_values(
     fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
 ) -> None:
     app = run(logged_in(AppTest.from_file(APP)))
-    run(app.sidebar.radio[0].set_value("Transações"))
+    open_page(app, "Transações")
 
     frame: Any = app.dataframe[0].value
     assert frame.iloc[0].to_dict() == {
@@ -113,3 +132,29 @@ def test_transactions_page_formats_values(
         "Conta": "Conta Nubank",
         "Valor": "-R$ 100,00",
     }
+    # no celular só as primeiras colunas cabem: descrição e valor vêm antes
+    assert list(frame.columns)[:2] == ["Descrição", "Valor"]
+
+
+def test_metric_cards_are_in_a_mobile_grid(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    """Os cards ficam num container "metrics-*", que o CSS põe em pares no celular."""
+    app = run(logged_in(AppTest.from_file(APP)))
+
+    css = next(m.value for m in app.markdown if "st-key-metrics-" in m.value)
+    assert "@media (max-width: 640px)" in css
+    grid = app.get("flex_container")
+    keys = [getattr(b.proto, "id", "") for b in grid] + [str(b.proto) for b in grid]
+    assert any("metrics-dash" in k for k in keys)
+
+
+def test_link_to_a_page_while_logged_out_opens_it_after_login(fake_api: FakeApi) -> None:
+    # Um link salvo (/planejamento) mostra o login, sem "Page not found",
+    # e depois de entrar abre a página pedida.
+    app = open_page(AppTest.from_file(APP), "Planejamento")
+    assert app.title[0].value == "FinTrack"
+
+    run(next(b for b in app.button if b.label == "Entrar com a conta demo").click())
+
+    assert app.header[0].value == "Planejamento"
