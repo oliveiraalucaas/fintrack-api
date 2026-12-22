@@ -122,3 +122,13 @@ class FinTrackClient:
             files={"file": (filename, content)},
         )
         return response.json()
+
+    def import_planning(self, filename: str, content: bytes, *, dry_run: bool) -> Any:
+        """Planilha do Dashboard Financeiro (.xlsx); com `dry_run`, só a prévia."""
+        response = self._request(
+            "POST",
+            "/planning/import",
+            params={"dry_run": "true" if dry_run else "false"},
+            files={"file": (filename, content)},
+        )
+        return response.json()

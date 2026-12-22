@@ -18,6 +18,7 @@ dependencies = [
     "python-multipart>=0.0.20",
     "pandas>=2.2",
     "openpyxl>=3.1",
+    "defusedxml>=0.7",  # o openpyxl usa sozinho: recusa XML com entidades (XML bomb)
     "reportlab>=4.2",
 ]
 

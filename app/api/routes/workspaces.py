@@ -1,9 +1,8 @@
-from fastapi import APIRouter, HTTPException, Response, status
+from fastapi import APIRouter, Response, status
 
-from app.api.deps import CurrentUser, DbSession, Now, PathWorkspace, ensure_role
+from app.api.deps import CurrentUser, DbSession, Now, PathWorkspace, ensure_not_demo, ensure_role
 from app.core.config import get_settings
 from app.models.enums import WorkspaceRole
-from app.models.user import User
 from app.schemas.workspace import (
     InviteCreate,
     InviteCreated,
@@ -25,17 +24,11 @@ invites_router = APIRouter(prefix="/invites", tags=["workspaces"])
 
 ADMIN_ONLY = "só o dono ou um admin pode fazer isso"
 OWNER_ONLY = "só o dono pode fazer isso"
+# A conta demo não participa de convites (quem entrasse no workspace dela teria os dados
+# expostos, e vice-versa) e não mexe na estrutura dos workspaces (um visitante poderia
+# excluir ou renomear o demo, ou tirá-lo do workspace compartilhado, para todos os outros).
 DEMO_INVITES = "a conta demo é pública e não participa de convites"
 DEMO_WORKSPACES = "a conta demo é pública e não cria, altera nem sai de workspaces"
-
-
-def ensure_not_demo(user: User, detail: str = DEMO_INVITES) -> None:
-    """A conta demo é pública: o que ela faz, todo visitante vê. Ela não participa de
-    convites (quem entrasse no workspace dela teria os dados expostos, e vice-versa) e não
-    mexe na estrutura dos workspaces (um visitante poderia excluir ou renomear o demo, ou
-    tirá-lo do workspace compartilhado, para todos os outros)."""
-    if user.email == get_settings().demo_email:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, detail=detail)
 
 
 @router.get("", response_model=list[WorkspaceRead])
@@ -130,7 +123,7 @@ def create_invite(data: InviteCreate, db: DbSession, ws: PathWorkspace, now: Now
     `token`). Só a conta com esse e-mail aceita, uma vez só. Convidar de novo o mesmo
     e-mail troca o link.
     """
-    ensure_not_demo(ws.user)
+    ensure_not_demo(ws.user, DEMO_INVITES)
     ensure_role(ws, WorkspaceRole.ADMIN, ADMIN_ONLY)
     if get_settings().rate_limit_enabled:
         rate_limits.hit(db, rate_limits.INVITE_PER_USER, str(ws.user.id))
@@ -147,7 +140,7 @@ def list_invites(db: DbSession, ws: PathWorkspace, now: Now) -> list[InviteRead]
 @router.delete("/{workspace_id}/invites/{invite_id}", status_code=status.HTTP_204_NO_CONTENT)
 def revoke_invite(invite_id: int, db: DbSession, ws: PathWorkspace) -> Response:
     """Cancela um convite: o link para de valer (dono ou admin)."""
-    ensure_not_demo(ws.user)
+    ensure_not_demo(ws.user, DEMO_INVITES)
     ensure_role(ws, WorkspaceRole.ADMIN, ADMIN_ONLY)
     workspaces.revoke_invite(db, ws.id, invite_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -158,12 +151,12 @@ def revoke_invite(invite_id: int, db: DbSession, ws: PathWorkspace) -> Response:
 def preview_invite(data: InviteToken, db: DbSession, user: CurrentUser, now: Now) -> InvitePreview:
     """Mostra para onde o convite leva, sem aceitar (precisa estar logado com o e-mail
     convidado)."""
-    ensure_not_demo(user)
+    ensure_not_demo(user, DEMO_INVITES)
     return workspaces.preview_invite(db, data.token, user, now)
 
 
 @invites_router.post("/accept", response_model=WorkspaceRead)
 def accept_invite(data: InviteToken, db: DbSession, user: CurrentUser, now: Now) -> WorkspaceRead:
     """Aceita o convite e entra no workspace com o papel dado nele."""
-    ensure_not_demo(user)
+    ensure_not_demo(user, DEMO_INVITES)
     return workspaces.accept_invite(db, data.token, user, now).to_read()

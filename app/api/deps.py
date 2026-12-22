@@ -99,6 +99,13 @@ def ensure_role(context: WorkspaceContext, needed: WorkspaceRole, detail: str) -
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail=detail)
 
 
+def ensure_not_demo(user: User, detail: str) -> None:
+    """A conta demo é pública: o que ela faz, todo visitante vê. Barra o que exporia os
+    dados de alguém a todos os visitantes ou estragaria o demo para os outros."""
+    if user.email == get_settings().demo_email:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail=detail)
+
+
 PathWorkspace = Annotated[WorkspaceContext, Depends(get_path_workspace)]
 
 # Leitura: qualquer membro. Escrita: editor para cima. Membros e convites: admin para cima.
