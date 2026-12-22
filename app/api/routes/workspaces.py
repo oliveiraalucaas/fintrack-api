@@ -1,8 +1,9 @@
-from fastapi import APIRouter, Response, status
+from fastapi import APIRouter, HTTPException, Response, status
 
 from app.api.deps import CurrentUser, DbSession, Now, PathWorkspace, ensure_role
 from app.core.config import get_settings
 from app.models.enums import WorkspaceRole
+from app.models.user import User
 from app.schemas.workspace import (
     InviteCreate,
     InviteCreated,
@@ -24,6 +25,17 @@ invites_router = APIRouter(prefix="/invites", tags=["workspaces"])
 
 ADMIN_ONLY = "só o dono ou um admin pode fazer isso"
 OWNER_ONLY = "só o dono pode fazer isso"
+
+
+def ensure_not_demo(user: User) -> None:
+    """A conta demo é pública: se convidasse ou aceitasse convites, qualquer pessoa
+    poderia ver os dados de quem entrasse no workspace dela (ou dos workspaces em que ela
+    entrasse)."""
+    if user.email == get_settings().demo_email:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            detail="a conta demo é pública e não participa de convites",
+        )
 
 
 @router.get("", response_model=list[WorkspaceRead])
@@ -110,6 +122,7 @@ def create_invite(data: InviteCreate, db: DbSession, ws: PathWorkspace, now: Now
     e-mail troca o link.
     """
     ensure_role(ws, WorkspaceRole.ADMIN, ADMIN_ONLY)
+    ensure_not_demo(ws.user)
     if get_settings().rate_limit_enabled:
         rate_limits.hit(db, rate_limits.INVITE_PER_USER, str(ws.user.id))
     return workspaces.create_invite(db, ws.membership, data, now)
@@ -135,10 +148,12 @@ def revoke_invite(invite_id: int, db: DbSession, ws: PathWorkspace) -> Response:
 def preview_invite(data: InviteToken, db: DbSession, user: CurrentUser, now: Now) -> InvitePreview:
     """Mostra para onde o convite leva, sem aceitar (precisa estar logado com o e-mail
     convidado)."""
+    ensure_not_demo(user)
     return workspaces.preview_invite(db, data.token, user, now)
 
 
 @invites_router.post("/accept", response_model=WorkspaceRead)
 def accept_invite(data: InviteToken, db: DbSession, user: CurrentUser, now: Now) -> WorkspaceRead:
     """Aceita o convite e entra no workspace com o papel dado nele."""
+    ensure_not_demo(user)
     return workspaces.accept_invite(db, data.token, user, now).to_read()

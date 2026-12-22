@@ -8,10 +8,12 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.security import create_access_token
 from app.models.enums import WorkspaceRole
 from app.models.user import User
 from app.models.workspace import Workspace, WorkspaceInvite, WorkspaceMember
+from app.scripts.seed import seed
 from app.services import rate_limit as rate_limits
 from app.services import workspaces
 from tests.conftest import workspace_of
@@ -603,3 +605,47 @@ def test_invites_are_rate_limited_per_user(
 
     assert response.status_code == 429
     assert "Retry-After" in response.headers
+
+
+# --- conta demo ------------------------------------------------------------------------
+
+
+@pytest.fixture
+def demo(make_user: Callable[..., User]) -> User:
+    return make_user(email=get_settings().demo_email, full_name="Usuária Demo")
+
+
+def test_demo_account_cannot_invite(client: TestClient, db: Session, demo: User) -> None:
+    response = client.post(
+        f"/workspaces/{workspace_of(db, demo)}/invites",
+        json={"email": "alguem@example.com"},
+        headers=h(demo),
+    )
+
+    assert response.status_code == 403
+    assert "demo" in response.json()["detail"]
+
+
+def test_demo_account_cannot_join_workspaces(
+    client: TestClient, ana: User, demo: User, casa: int
+) -> None:
+    created = invite(client, ana, casa, demo.email)
+
+    for path in ("/invites/preview", "/invites/accept"):
+        response = client.post(path, json={"token": created["token"]}, headers=h(demo))
+        assert response.status_code == 403, path
+
+
+def test_demo_reset_works_even_with_members(
+    client: TestClient, db: Session, ana: User, demo: User
+) -> None:
+    """Se alguém tivesse entrado no workspace do demo, o deploy não pode travar."""
+    db.add(
+        WorkspaceMember(
+            workspace_id=workspace_of(db, demo), user_id=ana.id, role=WorkspaceRole.VIEWER
+        )
+    )
+    db.commit()
+
+    assert "criado" in seed(db, dt.date(2026, 12, 15), reset=True)
+    assert [w["name"] for w in client.get("/workspaces", headers=h(ana)).json()] == ["Pessoal"]
