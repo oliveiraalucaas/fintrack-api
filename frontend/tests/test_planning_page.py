@@ -7,6 +7,7 @@ from streamlit.testing.v1 import AppTest
 
 from tests.conftest import APP, FakeApi
 from tests.test_app import open_page, run
+from tests.test_workspaces_ui import CASA, as_member
 
 ENTRY = {"id": 99, "status": "paid", "description": "x", "expected_amount": "1.00"}
 
@@ -227,3 +228,32 @@ def test_salary_not_defined(fake_api: FakeApi, logged_in: Callable[[AppTest], Ap
     assert any(e.label == "Seu salário fixo: não definido" for e in app.expander)
     amount = next(n for n in app.number_input if n.label == "Valor do salário")
     assert amount.value is None
+
+
+# --- dica de onde lançar -----------------------------------------------------------------
+
+
+def hints(app: AppTest) -> list[str]:
+    return [c.value for c in app.caption if "Para lançar à mão" in c.value]
+
+
+def test_hint_points_to_where_records_are_added(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    app = open_planning(fake_api, logged_in)
+
+    [hint] = hints(app)
+    assert "[Adicionar registro](#adicionar-registro)" in hint
+    assert "importar a planilha do Google Sheets" in hint
+    # o link do topo desce até este título
+    heading = next(h for h in app.subheader if h.value == "Adicionar registro")
+    assert heading.proto.anchor == "adicionar-registro"
+
+
+def test_reader_gets_no_hint(fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]) -> None:
+    fake_api.routes[("GET", "/workspaces")] = [{**CASA, "role": "viewer", "is_default": True}]
+
+    app = open_page(run(as_member(logged_in(AppTest.from_file(APP)))), "Planejamento")
+
+    assert hints(app) == []
+    assert not [h for h in app.subheader if h.value == "Adicionar registro"]

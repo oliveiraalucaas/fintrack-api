@@ -41,6 +41,7 @@ from formatting import brl, percent  # noqa: E402
 
 DEMO_EMAIL = "demo@fintrack.dev"
 BRASILIA = ZoneInfo("America/Sao_Paulo")
+ADD_ANCHOR = "adicionar-registro"  # a dica do topo do Planejamento leva até este título
 DEMO_PASSWORD = "demo1234"  # noqa: S105 - conta pública de demonstração
 GREEN, RED = "#0f766e", "#e11d48"
 STATUS_LABEL = {
@@ -744,6 +745,11 @@ def planning_page() -> None:
         "Contas do mês, parcelas e valores a receber de outras pessoas, "
         "com valor previsto e valor real."
     )
+    if can_edit():  # quem só lê não tem onde lançar
+        st.caption(
+            f":material/south: Para lançar à mão, use [Adicionar registro](#{ADD_ANCHOR}), "
+            "no fim da página. Logo abaixo dele dá para importar a planilha do Google Sheets."
+        )
     api = client()
     current = dt.date.today().strftime("%Y-%m")
     months = call(api.get, "/planning/summary", month=current)["available_months"]
@@ -861,7 +867,7 @@ def planning_page() -> None:
 
     if not can_edit():
         return
-    st.subheader("Adicionar registro")
+    st.subheader("Adicionar registro", anchor=ADD_ANCHOR)
     entry_tab, receivable_tab = st.tabs(["Lançamento", "A receber"])
     with entry_tab:
         entry_form()
