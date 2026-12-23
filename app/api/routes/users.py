@@ -2,16 +2,17 @@ from fastapi import APIRouter, HTTPException, Response, status
 
 from app.api.deps import CurrentUser, DbSession
 from app.core.config import get_settings
-from app.schemas.user import UserRead
-from app.services import users
+from app.schemas.user import MeRead, UserRead
+from app.services import admin, users
 
 router = APIRouter(prefix="/users", tags=["users"])
 
 
-@router.get("/me", response_model=UserRead)
-def read_me(current_user: CurrentUser) -> UserRead:
-    """Dados do usuário autenticado."""
-    return UserRead.model_validate(current_user)
+@router.get("/me", response_model=MeRead)
+def read_me(current_user: CurrentUser) -> MeRead:
+    """Dados do usuário autenticado, e se ele é da administração do sistema."""
+    data = UserRead.model_validate(current_user).model_dump()
+    return MeRead(**data, is_admin=admin.is_admin(current_user))
 
 
 @router.delete(

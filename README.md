@@ -29,6 +29,7 @@ API REST de finanças pessoais em **Python + FastAPI**. Você importa o extrato 
   - **Convites por link** (`POST /workspaces/{id}/invites`): valem 7 dias, uma vez só e só para o e-mail convidado. Também dá para mudar papéis, remover membros, sair, transferir a posse e excluir o workspace
   - **Demo compartilhado**: a conta demo é editora da "Casa", com conta conjunta, gastos lançados pelas duas pessoas e o salário de cada uma. Como ela é pública, não cria, altera nem sai de workspaces e não participa de convites (403), para um visitante não estragar o demo dos outros
 - **Exclusão de conta** (`DELETE /users/me`): apaga a conta e os workspaces de que ela é dona, com todos os dados em cascata, além do contador de login por e-mail. Quem é dono de um workspace com outros membros precisa transferir a posse antes (409), e a conta demo é protegida. [Política de privacidade](https://fintrack-api-psi.vercel.app/privacidade) e [termos de uso](https://fintrack-api-psi.vercel.app/termos) servidos pela própria API
+- **Painel da administração do sistema** (`GET /admin/stats`): totais gerais (contas, contas novas, workspaces, compartilhados, lançamentos, transações e importações), sem a demo pública e sem nenhum nome, e-mail ou valor. Liberado para quem entra com o **Google** usando um e-mail de `ADMIN_EMAILS`; na interface, aparece a página **Admin**
 - **Rate limiting**: login (10/min por IP e 30 a cada 15 min por e-mail), cadastro (5/h por IP) e importação (30/h por usuário), com resposta 429 e `Retry-After`
 - **Contas e transações**: CRUD com saldo calculado, filtros (período, conta, categoria, receita/despesa, busca) e paginação
 - **Importação de extratos**:
@@ -143,6 +144,7 @@ tests/                # pytest num Postgres real
 | A tentativa de login é gravada (commit) **antes** de checar a senha | Senão o rollback de um 401 apagaria a tentativa e o limite nunca seria atingido |
 | `X-Forwarded-For` só é lido atrás de um proxy confiável | Fora da Vercel o cabeçalho pode ser forjado para escapar do limite |
 | Login com o Google: a conta é achada pelo `sub` do Google, não pelo e-mail | O `sub` não muda; o e-mail pode mudar no Google |
+| Administração do sistema: e-mail em `ADMIN_EMAILS` **e** conta ligada ao Google; só contagens | O cadastro com senha não confirma o e-mail, então alguém poderia criar a conta com o e-mail da administração antes dela; e um painel de totais não precisa ver o conteúdo de ninguém |
 | Ao ligar uma conta com senha ao Google, a senha e os tokens antigos deixam de valer | O cadastro com senha não confirma o e-mail: quem criou a conta antes pode não ser o dono do e-mail (ataque de *pre-account hijacking*) |
 | `CHECK` no banco: toda conta tem senha ou Google | Nenhuma conta fica sem jeito de entrar |
 | Os dados pertencem ao **workspace**, não ao usuário; quem lançou fica em `created_by_id` com `SET NULL` | Um casal divide o mesmo ambiente, e se uma pessoa excluir a conta o que ela lançou no workspace do outro continua lá |
@@ -220,6 +222,7 @@ Os previews estão desativados (`ignoreCommand` em `vercel.json`): a validação
 | `TRUST_PROXY_HEADERS` | Lê o IP do `X-Forwarded-For` (já ligado na Vercel) |
 | `GOOGLE_CLIENT_ID` | Client ID do OAuth do Google, o mesmo da interface. Sem ele, `POST /auth/google` responde 503 |
 | `DEMO_EMAIL` | E-mail da conta demo, criada pelo seed e protegida contra exclusão (padrão: demo@fintrack.dev) |
+| `ADMIN_EMAILS` | E-mails da administração do sistema, separados por vírgula: quem entra com o Google usando um deles vê os totais em `GET /admin/stats` e a página Admin (padrão: vazio, ninguém) |
 
 ## Roadmap
 
@@ -247,6 +250,7 @@ Os previews estão desativados (`ignoreCommand` em `vercel.json`): a validação
   - [x] Interface: seletor de workspace, página de membros, aceite do convite e "lançado por"
   - [x] Regras de exclusão de conta com workspace compartilhado e demo compartilhado
 - [x] Importar a planilha do Google Sheets (abas Lançamentos e A_Receber) no planejamento, com histórico e desfazer
+- [x] Painel da administração do sistema, só com totais
 
 ## Licença
 

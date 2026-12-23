@@ -1336,6 +1336,39 @@ def new_workspace_section() -> None:
                 switch_workspace(created["id"], f"Workspace {created['name']} criado.")
 
 
+def whole(number: int) -> str:
+    """Contagem com separador de milhar: 12345 -> 12.345."""
+    return f"{number:,}".replace(",", ".")
+
+
+def admin_page() -> None:
+    """Totais do sistema para quem o administra (ADMIN_EMAILS na API): só contagens."""
+    st.header("Administração do sistema")
+    st.caption(
+        "Totais do sistema inteiro, sem contar a demo pública. Só contagens: o painel não "
+        "mostra nomes, e-mails nem valores de ninguém."
+    )
+    stats = call(client().get, "/admin/stats")
+    metric_grid(
+        "admin",
+        [
+            ("Contas", whole(stats["users"]), None),
+            ("Contas novas", whole(stats["new_users_30d"]), "Criadas nos últimos 30 dias"),
+            ("Workspaces", whole(stats["workspaces"]), None),
+            (
+                "Compartilhados",
+                whole(stats["shared_workspaces"]),
+                "Workspaces com duas ou mais pessoas",
+            ),
+            ("Lançamentos", whole(stats["planned_entries"]), "Lançamentos do planejamento"),
+            ("Transações", whole(stats["transactions"]), None),
+            ("Planilhas importadas", whole(stats["planning_imports"]), None),
+            ("Extratos importados", whole(stats["statement_imports"]), None),
+        ],
+        per_row=4,
+    )
+
+
 # título -> (página, caminho na URL, ícone)
 PAGES = {
     "Painel": (dashboard, "painel", ":material/dashboard:"),
@@ -1346,6 +1379,12 @@ PAGES = {
     "Exportar": (export_page, "exportar", ":material/download:"),
     "Membros": (members_page, "membros", ":material/group:"),
 }
+# só no menu de quem administra o sistema (a API confere de novo a cada pedido)
+ADMIN_PAGES = {"Admin": (admin_page, "admin", ":material/admin_panel_settings:")}
+
+
+def menu_pages(user: dict[str, Any]) -> dict[str, tuple[Any, str, str]]:
+    return {**PAGES, **ADMIN_PAGES} if user.get("is_admin") else PAGES
 
 
 def delete_account_section(user: dict[str, Any]) -> None:
@@ -1386,7 +1425,7 @@ def main() -> None:
         login = st.Page(login_page, title="Entrar", url_path="entrar", default=True)
         protected = [
             st.Page(login_page, title=title, url_path=path)
-            for title, (_fn, path, _icon) in PAGES.items()
+            for title, (_fn, path, _icon) in {**PAGES, **ADMIN_PAGES}.items()
         ]
         st.navigation([login, *protected], position="hidden").run()
         return
@@ -1395,7 +1434,9 @@ def main() -> None:
     page = st.navigation(
         [
             st.Page(fn, title=title, url_path=path, icon=icon, default=index == 0)
-            for index, (title, (fn, path, icon)) in enumerate(PAGES.items())
+            for index, (title, (fn, path, icon)) in enumerate(
+                menu_pages(st.session_state.get("user", {})).items()
+            )
         ],
         position="top",
     )

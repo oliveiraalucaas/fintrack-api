@@ -23,6 +23,7 @@ from functools import partial
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.core.demo import PARTNER_EMAIL
 from app.db.session import SessionLocal
 from app.models.enums import AccountType, PlannedKind, PlannedStatus, WorkspaceRole
 from app.models.user import User
@@ -38,9 +39,6 @@ from app.services.categories import list_categories
 DEMO_EMAIL = get_settings().demo_email
 DEMO_PASSWORD = os.getenv("DEMO_PASSWORD", "demo1234")
 MONTHS = 6
-# a outra pessoa do workspace compartilhado: example.com não recebe e-mail, então ninguém
-# consegue entrar com essa conta pelo Google
-PARTNER_EMAIL = "rafael.demo@example.com"
 PARTNER_NAME = "Rafael Demo"
 SHARED_NAME = "Casa"
 SHARED_MONTHS = 3

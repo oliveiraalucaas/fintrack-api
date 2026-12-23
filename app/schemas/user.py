@@ -33,3 +33,7 @@ class UserRead(BaseModel):
     email: EmailStr
     full_name: str
     created_at: datetime
+
+
+class MeRead(UserRead):
+    is_admin: bool = Field(description="Vê os totais do sistema em GET /admin/stats")

@@ -27,6 +27,7 @@ UNSCOPED_PREFIXES = (
     "/workspaces",
     "/invites",
     "/health",
+    "/admin",
     "/privacidade",
     "/termos",
 )

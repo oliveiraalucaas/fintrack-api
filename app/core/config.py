@@ -40,6 +40,10 @@ class Settings(BaseSettings):
     # Conta pública de demonstração (recriada a cada deploy): não pode ser excluída pela API.
     demo_email: str = "demo@fintrack.dev"
 
+    # Administração do sistema: e-mails separados por vírgula. Quem entra com o Google
+    # usando um deles vê os totais gerais em GET /admin/stats (só contagens).
+    admin_emails: str = ""
+
     rate_limit_enabled: bool = True
     # Atrás de um proxy confiável (Vercel), o IP real do cliente vem no X-Forwarded-For.
     # Fora dele o cabeçalho pode ser forjado, então só é lido quando isto (ou VERCEL) é true.
@@ -53,6 +57,10 @@ class Settings(BaseSettings):
     @property
     def migration_database_url(self) -> str:
         return self.database_url_unpooled or self.database_url
+
+    @property
+    def admin_email_set(self) -> frozenset[str]:
+        return frozenset(e.strip().lower() for e in self.admin_emails.split(",") if e.strip())
 
     @model_validator(mode="after")
     def _require_real_secret_in_production(self) -> "Settings":
