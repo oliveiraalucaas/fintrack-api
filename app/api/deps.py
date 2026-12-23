@@ -10,8 +10,8 @@ from app.core.security import decode_access_token
 from app.db.session import get_db
 from app.models.enums import WorkspaceRole
 from app.models.user import User
+from app.services import admin, workspaces
 from app.services import rate_limit as rate_limits
-from app.services import workspaces
 from app.services.workspaces import Membership
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
@@ -106,6 +106,18 @@ def ensure_not_demo(user: User, detail: str) -> None:
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail=detail)
 
 
+def get_system_admin(user: CurrentUser) -> User:
+    """Administração do sistema inteiro (ADMIN_EMAILS), não de um workspace."""
+    if not admin.is_admin(user):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, detail="acesso restrito à administração do sistema"
+        )
+    return user
+
+
+SystemAdmin = Annotated[User, Depends(get_system_admin)]
+
+
 PathWorkspace = Annotated[WorkspaceContext, Depends(get_path_workspace)]
 
 # Leitura: qualquer membro. Escrita: editor para cima. Membros e convites: admin para cima.
@@ -123,7 +135,8 @@ Today = Annotated[dt.date, Depends(get_today)]
 
 
 def get_now() -> dt.datetime:
-    """Instante atual em UTC, usado na validade dos convites (sobrescrito nos testes)."""
+    """Instante atual em UTC, usado na validade dos convites e nos totais da administração
+    (sobrescrito nos testes)."""
     return dt.datetime.now(dt.UTC)
 
 

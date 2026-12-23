@@ -3,6 +3,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 
 from app.api.routes import (
     accounts,
+    admin,
     auth,
     budgets,
     categories,
@@ -64,6 +65,7 @@ def create_app() -> FastAPI:
         budgets,
         planning,
         legal,
+        admin,
     ):
         app.include_router(module.router)
     app.include_router(workspaces.invites_router)

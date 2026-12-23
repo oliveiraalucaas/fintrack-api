@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse
 
 router = APIRouter(include_in_schema=False)
 
-UPDATED_AT = "22 de dezembro de 2026"
+UPDATED_AT = "23 de dezembro de 2026"
 APP_URL = "https://lom-fintrack-api.streamlit.app"
 REPO_URL = "https://github.com/oliveiraalucaas/fintrack-api"
 
@@ -80,6 +80,9 @@ são usados para publicidade.</p>
 (ou um admin do workspace) convidar. Quem participa vê o nome e o e-mail dos outros membros
 e quem lançou cada item. O seu workspace pessoal fica só com você, a menos que você convide
 alguém para ele.</p>
+<p>A administração do sistema vê só totais gerais: quantas contas, workspaces, lançamentos e
+importações existem. Esses números não mostram nomes, e-mails, descrições nem valores de
+ninguém.</p>
 <p>O uso das informações recebidas das APIs do Google segue a
 <a href="https://developers.google.com/terms/api-services-user-data-policy">Política de
 dados do usuário dos serviços de API do Google</a>, incluindo os requisitos de uso
