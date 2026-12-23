@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 from types import ModuleType
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import altair as alt
 import pandas as pd
@@ -39,6 +40,7 @@ from api_client import ApiError, FinTrackClient, api_url  # noqa: E402
 from formatting import brl, percent  # noqa: E402
 
 DEMO_EMAIL = "demo@fintrack.dev"
+BRASILIA = ZoneInfo("America/Sao_Paulo")
 DEMO_PASSWORD = "demo1234"  # noqa: S105 - conta pública de demonstração
 GREEN, RED = "#0f766e", "#e11d48"
 STATUS_LABEL = {
@@ -903,7 +905,7 @@ def sheet_preview(name: str, content: bytes) -> dict[str, Any]:
 
 
 def sheet_import_section(expanded: bool) -> None:
-    """Planilha do Dashboard Financeiro: mostra a prévia e só grava depois do clique."""
+    """Planilha do Dashboard Financeiro: prévia, gravação só no clique e desfazer."""
     with st.expander("Importar planilha do Google Sheets", expanded=expanded):
         st.caption(
             "No Google Sheets: Arquivo > Fazer download > Microsoft Excel (.xlsx). São lidas "
@@ -913,48 +915,124 @@ def sheet_import_section(expanded: bool) -> None:
         if is_demo():
             st.info("A conta demo é pública: crie uma conta para importar a sua planilha.")
             return
-        version = st.session_state.get("sheet-version", 0)
-        uploaded = st.file_uploader("Planilha (.xlsx)", type=["xlsx"], key=f"sheet-{version}")
-        if uploaded is None:
-            return
-        content = uploaded.getvalue()
-        result = sheet_preview(uploaded.name, content)
-        if result["error_count"]:
-            st.error(
-                f"{result['error_count']} linha(s) com erro. Nada foi importado: corrija a "
-                "planilha e envie de novo."
-            )
-            st.dataframe(
-                pd.DataFrame(
-                    {"Aba": e["sheet"], "Linha": e["line"], "Erro": e["message"]}
-                    for e in result["errors"]
-                ),
-                hide_index=True,
-                width="stretch",
-            )
-            if result["error_count"] > len(result["errors"]):
-                st.caption(f"Mostrando as primeiras {len(result['errors'])}.")
-            return
-        if not result["new_entries"]:
-            st.info(
-                f"Nada novo: as {result['duplicates']} linha(s) da planilha já estão no "
-                "planejamento."
-                if result["duplicates"]
-                else "A planilha não tem linhas preenchidas nas abas Lançamentos e A_Receber."
-            )
-            return
-        workspace = current_workspace()["name"]
-        st.markdown("\n".join(f"- {line}" for line in sheet_import_summary(result, workspace)))
-        for warning in result["warnings"]:
-            st.warning(warning)
-        if st.button(f"Importar {result['new_entries']} lançamento(s)", type="primary"):
-            done = call(client().import_planning, uploaded.name, content, dry_run=False)
-            st.session_state["sheet-version"] = version + 1  # esvazia o campo do arquivo
-            st.session_state.pop("sheet-preview", None)
-            st.session_state["notice"] = (
-                f"Planilha importada: {done['new_entries']} lançamento(s) novo(s) em {workspace}."
-            )
+        sheet_upload()
+        sheet_history()
+
+
+def sheet_upload() -> None:
+    """Envio da planilha: primeiro a prévia, e só o clique grava."""
+    version = st.session_state.get("sheet-version", 0)
+    uploaded = st.file_uploader("Planilha (.xlsx)", type=["xlsx"], key=f"sheet-{version}")
+    if uploaded is None:
+        return
+    content = uploaded.getvalue()
+    result = sheet_preview(uploaded.name, content)
+    if result["error_count"]:
+        st.error(
+            f"{result['error_count']} linha(s) com erro. Nada foi importado: corrija a "
+            "planilha e envie de novo."
+        )
+        st.dataframe(
+            pd.DataFrame(
+                {"Aba": e["sheet"], "Linha": e["line"], "Erro": e["message"]}
+                for e in result["errors"]
+            ),
+            hide_index=True,
+            width="stretch",
+        )
+        if result["error_count"] > len(result["errors"]):
+            st.caption(f"Mostrando as primeiras {len(result['errors'])}.")
+        return
+    if not result["new_entries"]:
+        st.info(
+            f"Nada novo: as {result['duplicates']} linha(s) da planilha já estão no planejamento."
+            if result["duplicates"]
+            else "A planilha não tem linhas preenchidas nas abas Lançamentos e A_Receber."
+        )
+        return
+    workspace = current_workspace()["name"]
+    st.markdown("\n".join(f"- {line}" for line in sheet_import_summary(result, workspace)))
+    for warning in result["warnings"]:
+        st.warning(warning)
+    if st.button(f"Importar {result['new_entries']} lançamento(s)", type="primary"):
+        done = call(client().import_planning, uploaded.name, content, dry_run=False)
+        st.session_state["sheet-version"] = version + 1  # esvazia o campo do arquivo
+        st.session_state.pop("sheet-preview", None)
+        st.session_state["notice"] = (
+            f"Planilha importada: {done['new_entries']} lançamento(s) novo(s) em {workspace}."
+        )
+        st.rerun()
+
+
+def import_when(record: dict[str, Any]) -> str:
+    """Data e hora da importação no horário de Brasília."""
+    moment = dt.datetime.fromisoformat(record["created_at"]).astimezone(BRASILIA)
+    return moment.strftime("%d/%m/%Y %H:%M")
+
+
+def import_entries(record: dict[str, Any]) -> str:
+    """Quantos lançamentos a importação criou (e quantos ainda existem, se mudou)."""
+    left, total = record["remaining_entries"], record["entry_count"]
+    return str(total) if left == total else f"{left} de {total}"
+
+
+def import_period(record: dict[str, Any]) -> str:
+    first, last = record["first_due_date"], record["last_due_date"]
+    if not first or not last:
+        return ""
+    first, last = month_label(first[:7]), month_label(last[:7])
+    return first if first == last else f"{first} a {last}"
+
+
+def sheet_history() -> None:
+    """Importações feitas neste workspace; desfazer apaga o que ela criou, após confirmar."""
+    records: list[dict[str, Any]] = call(client().get, "/planning/imports")
+    if not records:
+        return
+    st.markdown("**Importações feitas**")
+    st.dataframe(
+        pd.DataFrame(
+            {
+                "Quando": import_when(r),
+                "Lançamentos": import_entries(r),
+                "Período": import_period(r),
+                "Por": r["created_by_name"] or "(saiu do app)",
+            }
+            for r in records
+        ),
+        hide_index=True,
+        width="stretch",
+    )
+    by_id = {r["id"]: r for r in records}
+    chosen = st.selectbox(
+        "Importação para desfazer",
+        list(by_id),
+        format_func=lambda i: f"{import_when(by_id[i])} · {import_entries(by_id[i])} lançamento(s)",
+        key="sheet-undo-choice",
+    )
+    record = by_id[chosen]
+    if st.session_state.get("sheet-undo") != record["id"]:
+        if st.button("Desfazer esta importação", key="sheet-undo-ask"):
+            st.session_state["sheet-undo"] = record["id"]
             st.rerun()
+        return
+    st.warning(
+        f"Isso apaga os {record['remaining_entries']} lançamento(s) criados por essa "
+        "importação, inclusive os já marcados como pagos ou recebidos. Os lançados à mão "
+        "não mudam. Não dá para voltar atrás (mas você pode importar a planilha de novo)."
+    )
+    confirm, cancel = st.columns(2)
+    if confirm.button("Sim, desfazer", type="primary", key="sheet-undo-yes"):
+        done = call(client().delete, f"/planning/imports/{record['id']}")
+        st.session_state.pop("sheet-undo", None)
+        st.session_state.pop("sheet-preview", None)  # as duplicatas da prévia mudaram
+        st.session_state["notice"] = (
+            f"Importação desfeita: {done['deleted_entries']} lançamento(s) apagado(s)."
+        )
+        st.rerun()
+    if cancel.button("Cancelar", key="sheet-undo-no"):
+        st.session_state.pop("sheet-undo", None)
+        st.rerun()
 
 
 def salary_section(month: str) -> None:
@@ -1333,8 +1411,12 @@ def main() -> None:
             st.rerun()
         st.caption(f"[Documentação da API]({api_url()}/docs) · {legal_links()}")
         delete_account_section(user)
+    # o aviso tem lugar fixo, vazio quando não há: ele some na rodada seguinte e, sem isso,
+    # tudo abaixo mudaria de posição e o navegador recriaria fechadas as seções abertas
+    # (como a confirmação de desfazer logo depois de importar)
+    notice_slot = st.empty()
     if notice := st.session_state.pop("notice", None):
-        st.success(notice)
+        notice_slot.success(notice)
     invite_banner()
     demo_tip()
     if not can_edit():

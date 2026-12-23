@@ -11,6 +11,8 @@ uma linha por parcela.
   (tipo, data, descrição, pessoa, valor previsto e parcela) é pulada.
 - As parcelas da mesma compra (mesmo tipo, descrição, pessoa, valor e total, uma por mês)
   ganham o mesmo `series_id`, como se tivessem sido lançadas juntas pelo formulário.
+- Cada importação fica registrada (quando, quem e quantos lançamentos, sem o arquivo) e
+  pode ser desfeita: desfazer apaga os lançamentos que ela criou.
 """
 
 import datetime as dt
@@ -29,14 +31,20 @@ from typing import Any, cast
 
 from openpyxl import load_workbook
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import CursorResult, delete, func, select
 from sqlalchemy.orm import Session
 
 from app.models.category import Category
 from app.models.enums import CategoryKind, PlannedKind, PlannedStatus
 from app.models.planned_entry import PlannedEntry
-from app.schemas.planning import PlannedEntryCreate, SheetRowError, SpreadsheetImportResult
-from app.services.errors import InvalidReferenceError
+from app.models.planning_import import PlanningImport
+from app.schemas.planning import (
+    PlannedEntryCreate,
+    PlanningImportRead,
+    SheetRowError,
+    SpreadsheetImportResult,
+)
+from app.services.errors import InvalidReferenceError, NotFoundError
 from app.services.importers.base import parse_amount, parse_date
 from app.services.imports import MAX_ERRORS_RETURNED, MAX_FILE_BYTES, MAX_ROWS, FileTooLargeError
 from app.services.planning import add_months, month_of
@@ -540,11 +548,22 @@ def import_spreadsheet(
             f"nada foi importado: {len(errors)} linha(s) com erro. "
             f"A primeira: {first.sheet}, linha {first.line}: {first.message}"
         )
+    record = None
     if not dry_run and new:
+        record = PlanningImport(
+            workspace_id=workspace_id,
+            created_by_id=author_id,
+            entry_count=len(new),
+            first_due_date=min(r.data.due_date for r in new),
+            last_due_date=max(r.data.due_date for r in new),
+        )
+        db.add(record)
+        db.flush()
         db.add_all(
             PlannedEntry(
                 workspace_id=workspace_id,
                 created_by_id=author_id,
+                import_id=record.id,
                 kind=row.data.kind,
                 status=row.data.status,
                 due_date=row.data.due_date,
@@ -579,6 +598,7 @@ def import_spreadsheet(
     by_kind = {kind: [r for r in new if r.data.kind == kind] for kind in PlannedKind}
     return SpreadsheetImportResult(
         dry_run=dry_run,
+        import_id=record.id if record is not None else None,
         rows=len(rows),
         new_entries=len(new),
         duplicates=len(rows) - len(new),
@@ -595,3 +615,52 @@ def import_spreadsheet(
         error_count=len(errors),
         errors=errors[:MAX_ERRORS_RETURNED],
     )
+
+
+def list_imports(db: Session, workspace_id: int) -> list[PlanningImportRead]:
+    """Importações do workspace, da mais recente para a mais antiga."""
+    remaining = (
+        select(func.count(PlannedEntry.id))
+        .where(PlannedEntry.import_id == PlanningImport.id)
+        .correlate(PlanningImport)
+        .scalar_subquery()
+    )
+    rows = db.execute(
+        select(PlanningImport, remaining)
+        .where(PlanningImport.workspace_id == workspace_id)
+        .order_by(PlanningImport.created_at.desc(), PlanningImport.id.desc())
+    )
+    return [
+        PlanningImportRead(
+            id=record.id,
+            created_at=record.created_at,
+            created_by_id=record.created_by_id,
+            created_by_name=record.created_by_name,
+            entry_count=record.entry_count,
+            remaining_entries=count,
+            first_due_date=record.first_due_date,
+            last_due_date=record.last_due_date,
+        )
+        for record, count in rows
+    ]
+
+
+def undo_import(db: Session, workspace_id: int, import_id: int) -> int:
+    """Apaga os lançamentos criados pela importação (mesmo os que já foram editados ou
+    marcados como pagos) e o registro dela. Devolve quantos apagou."""
+    record = db.scalar(
+        select(PlanningImport).where(
+            PlanningImport.id == import_id, PlanningImport.workspace_id == workspace_id
+        )
+    )
+    if record is None:
+        raise NotFoundError("importação não encontrada")
+    result = db.execute(
+        delete(PlannedEntry).where(
+            PlannedEntry.import_id == record.id, PlannedEntry.workspace_id == workspace_id
+        )
+    )
+    deleted = cast(CursorResult[Any], result).rowcount
+    db.delete(record)
+    db.commit()
+    return int(deleted or 0)

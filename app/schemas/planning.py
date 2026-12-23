@@ -187,6 +187,9 @@ class SpreadsheetImportResult(BaseModel):
     novos: as linhas que já estavam no workspace entram só em `duplicates`."""
 
     dry_run: bool = Field(description="Prévia: nada foi gravado")
+    import_id: int | None = Field(
+        description="Registro da importação, para desfazer (vazio na prévia ou sem nada novo)"
+    )
     rows: int = Field(description="Linhas lidas sem erro")
     new_entries: int = Field(description="Lançamentos novos (gravados, ou a gravar na prévia)")
     duplicates: int = Field(description="Linhas que já estavam no workspace e foram puladas")
@@ -202,3 +205,20 @@ class SpreadsheetImportResult(BaseModel):
     warnings: list[str] = Field(description="Ajustes feitos na importação, para conferir")
     error_count: int
     errors: list[SheetRowError] = Field(description="Linhas com erro (até 50)")
+
+
+class PlanningImportRead(BaseModel):
+    """Uma importação da planilha: quando, quem e o que ela criou (o arquivo não fica)."""
+
+    id: int
+    created_at: dt.datetime
+    created_by_id: int | None = Field(description="Quem importou (None se a pessoa saiu)")
+    created_by_name: str | None
+    entry_count: int = Field(description="Lançamentos que a importação criou")
+    remaining_entries: int = Field(description="Quantos ainda existem (desfazer apaga estes)")
+    first_due_date: dt.date | None
+    last_due_date: dt.date | None
+
+
+class PlanningImportUndone(BaseModel):
+    deleted_entries: int

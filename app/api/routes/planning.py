@@ -11,6 +11,8 @@ from app.schemas.planning import (
     PlannedEntryRead,
     PlannedEntryUpdate,
     PlannedSeriesCreated,
+    PlanningImportRead,
+    PlanningImportUndone,
     PlanningSummary,
     SalaryStatus,
     SalaryUpdate,
@@ -143,7 +145,8 @@ def import_spreadsheet(
     Cada linha vira um lançamento: a planilha já tem uma linha por parcela, e as parcelas
     da mesma compra ficam numa série. Se alguma linha tiver erro, nada é gravado (confira
     antes com `dry_run`). Linhas que já estão no workspace são puladas, então dá para
-    reenviar a planilha sem duplicar nada. O arquivo em si não é guardado.
+    reenviar a planilha sem duplicar nada. O arquivo em si não é guardado; a importação
+    fica no histórico (`GET /planning/imports`) e pode ser desfeita.
     """
     ensure_not_demo(ws.user, DEMO_IMPORT)
     if get_settings().rate_limit_enabled:
@@ -153,3 +156,17 @@ def import_spreadsheet(
     if not dry_run and result.new_entries:
         response.status_code = status.HTTP_201_CREATED
     return result
+
+
+@router.get("/imports", response_model=list[PlanningImportRead])
+def list_imports(db: DbSession, ws: CurrentWorkspace) -> list[PlanningImportRead]:
+    """Importações da planilha neste workspace, da mais recente para a mais antiga."""
+    return planning_import.list_imports(db, ws.id)
+
+
+@router.delete("/imports/{import_id}", response_model=PlanningImportUndone)
+def undo_import(import_id: int, db: DbSession, ws: EditorWorkspace) -> PlanningImportUndone:
+    """Desfaz uma importação da planilha: apaga os lançamentos que ela criou, inclusive os
+    que já foram editados ou marcados como pagos. Os lançados à mão não mudam."""
+    deleted = planning_import.undo_import(db, ws.id, import_id)
+    return PlanningImportUndone(deleted_entries=deleted)
