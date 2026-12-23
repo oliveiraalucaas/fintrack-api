@@ -59,7 +59,9 @@ e o nome dos arquivos de
 extrato importados (o arquivo em si não é guardado, só as transações lidas dele), categorias,
 regras de categorização, orçamentos, lançamentos do planejamento (incluindo o nome das pessoas
 que você anota como devedoras) e o salário fixo. Da planilha importada no planejamento também
-só ficam os lançamentos lidos dela: o arquivo não é guardado, nem o nome dele.</p>
+só ficam os lançamentos lidos dela: o arquivo não é guardado, nem o nome dele. Fica um registro
+de cada importação (quando, por quem, quantos lançamentos e de que período), para que ela possa
+ser desfeita.</p>
 <p>Em cada <strong>workspace</strong> guardamos quem participa e com que papel (dono, admin,
 editor ou leitor) e quem lançou cada transação, lançamento do planejamento e importação. Ao
 convidar alguém, guardamos o e-mail convidado e o papel do convite até ele ser aceito,

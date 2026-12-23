@@ -49,14 +49,14 @@ API REST de finanças pessoais em **Python + FastAPI**. Você importa o extrato 
   - **Salário fixo** editável (`PUT /planning/salary`): o valor salvo vale no mês escolhido e nos seguintes, até a próxima mudança; os meses anteriores não mudam (um aumento em março não altera janeiro). Entra sozinho nas entradas de cada mês
   - Resumo do mês: entradas, renda total (entradas + a receber), despesas, saldo atual, previsão de sobra, % da renda comprometida, a receber por pessoa e evolução do saldo
   - Veio de uma planilha Google Sheets + Apps Script que eu usava: mesmas fórmulas, com correções (31/01 + 1 mês cai em 28/02, não em 03/03; o resumo abre no mês atual, não no último mês com parcelas)
-  - **Importação da planilha** (`POST /planning/import`): o .xlsx baixado do Google Sheets, com as abas Lançamentos e A_Receber, vira lançamentos (uma linha por parcela, e as parcelas da mesma compra numa série). Tem prévia (`dry_run`), recusa a planilha inteira se alguma linha tiver erro (com aba, linha e motivo) e pula o que já está no workspace, então dá para reenviar sem duplicar
+  - **Importação da planilha** (`POST /planning/import`): o .xlsx baixado do Google Sheets, com as abas Lançamentos e A_Receber, vira lançamentos (uma linha por parcela, e as parcelas da mesma compra numa série). Tem prévia (`dry_run`), recusa a planilha inteira se alguma linha tiver erro (com aba, linha e motivo) e pula o que já está no workspace, então dá para reenviar sem duplicar. Cada importação fica no histórico (`GET /planning/imports`) e pode ser desfeita (`DELETE /planning/imports/{id}`), o que apaga só os lançamentos que ela criou
 - **Exportação**: relatório do período em **Excel** (resumo, categorias, mensal e todas as transações) ou **PDF** (tabelas e gráfico mensal) em `GET /reports/export`
 
 ![Relatório de gastos por categoria no Swagger](docs/screenshots/swagger-report-by-category.png)
 
 ## Interface web (Streamlit)
 
-A pasta [`frontend/`](frontend/) tem uma interface em **Streamlit** que consome a API: painel com indicadores, gráficos e metas, planejamento mensal com contas, parcelas e valores a receber, importação da planilha do Google Sheets (com prévia antes de gravar), lista de transações com filtros, importação de extratos, sugestões de regras e exportação em Excel e PDF. Um seletor na barra lateral troca de workspace, e a página **Membros** gera os links de convite, muda papéis e cuida de sair, passar a posse e excluir o workspace; quem é leitor vê tudo sem os formulários de edição. Com a conta demo, troque para o workspace **Casa** para ver o planejamento a dois: quem lançou cada gasto e a renda somando o salário das duas pessoas. Ela tem botões para entrar com a conta demo ou com o Google e está no ar em **https://lom-fintrack-api.streamlit.app** (Streamlit Community Cloud).
+A pasta [`frontend/`](frontend/) tem uma interface em **Streamlit** que consome a API: painel com indicadores, gráficos e metas, planejamento mensal com contas, parcelas e valores a receber, importação da planilha do Google Sheets (com prévia antes de gravar, histórico e desfazer), lista de transações com filtros, importação de extratos, sugestões de regras e exportação em Excel e PDF. Um seletor na barra lateral troca de workspace, e a página **Membros** gera os links de convite, muda papéis e cuida de sair, passar a posse e excluir o workspace; quem é leitor vê tudo sem os formulários de edição. Com a conta demo, troque para o workspace **Casa** para ver o planejamento a dois: quem lançou cada gasto e a renda somando o salário das duas pessoas. Ela tem botões para entrar com a conta demo ou com o Google e está no ar em **https://lom-fintrack-api.streamlit.app** (Streamlit Community Cloud).
 
 ![Demonstração da interface: login demo, painel, transações, regras e exportação](docs/screenshots/demo.gif)
 
@@ -158,6 +158,7 @@ tests/                # pytest num Postgres real
 | Planilha: o .xlsx é lido em modo *read-only*, com limite de 2 MB, de 30 MB descompactado (o .xlsx é um zip), de linhas por aba e com o `defusedxml` | Um upload público não pode travar a função com uma *zip bomb*, linhas fantasmas ou XML com entidades |
 | Importação da planilha: ou entra tudo, ou nada | Uma série de parcelas pela metade confundiria mais do que ajudaria; o erro vem com aba e linha para corrigir e reenviar |
 | Linha da planilha igual a um lançamento que já existe é pulada, contando **cada** lançamento uma vez só | Reenviar não duplica, e duas compras iguais no mesmo dia continuam sendo duas |
+| Lançamento guarda a importação que o criou (`import_id`, `SET NULL`); desfazer apaga os lançamentos e depois o registro | Apagar um registro nunca leva lançamentos junto sem querer, e o que foi lançado à mão nunca é tocado |
 
 ## Qualidade
 
@@ -245,7 +246,7 @@ Os previews estão desativados (`ignoreCommand` em `vercel.json`): a validação
   - [x] Planejamento a dois: renda por pessoa e "lançado por" na API
   - [x] Interface: seletor de workspace, página de membros, aceite do convite e "lançado por"
   - [x] Regras de exclusão de conta com workspace compartilhado e demo compartilhado
-- [x] Importar a planilha do Google Sheets (abas Lançamentos e A_Receber) no planejamento
+- [x] Importar a planilha do Google Sheets (abas Lançamentos e A_Receber) no planejamento, com histórico e desfazer
 
 ## Licença
 

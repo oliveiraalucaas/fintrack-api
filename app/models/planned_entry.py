@@ -68,6 +68,11 @@ class PlannedEntry(TimestampMixin, Base):
     expected_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2))
     actual_amount: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
     series_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    # importação da planilha que criou o lançamento (vazio nos lançados à mão); desfazer a
+    # importação apaga os lançamentos dela
+    import_id: Mapped[int | None] = mapped_column(
+        ForeignKey("planning_imports.id", ondelete="SET NULL"), index=True
+    )
     installment_number: Mapped[int] = mapped_column(default=1)
     installment_total: Mapped[int] = mapped_column(default=1)
     notes: Mapped[str | None] = mapped_column(Text)

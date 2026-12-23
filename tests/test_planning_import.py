@@ -696,3 +696,104 @@ def test_import_is_limited_per_user(send: Send, monkeypatch: pytest.MonkeyPatch)
     content = receivables(LOAN)
 
     assert [send(content, dry_run=True).status_code for _ in range(3)] == [200, 200, 429]
+
+
+# --- histórico e desfazer --------------------------------------------------------------
+
+
+def history(client: TestClient, headers: dict[str, str]) -> list[dict[str, Any]]:
+    response = client.get("/planning/imports", headers=headers)
+    assert response.status_code == 200
+    return list(response.json())
+
+
+def test_each_import_is_recorded(
+    send: Send, client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    first = send(receivables(*NOTEBOOK)).json()["import_id"]
+    second = send(receivables(LOAN)).json()["import_id"]
+
+    records = history(client, auth_headers)
+
+    assert [r["id"] for r in records] == [second, first]  # a mais recente primeiro
+    notebook = records[1]
+    assert (notebook["entry_count"], notebook["remaining_entries"]) == (3, 3)
+    assert (notebook["first_due_date"], notebook["last_due_date"]) == ("2026-07-10", "2026-09-10")
+    assert notebook["created_by_name"] == "Ana Souza"
+    # prévia e reenvio sem nada novo não viram importação
+    assert send(receivables(*NOTEBOOK), dry_run=True).json()["import_id"] is None
+    assert send(receivables(*NOTEBOOK)).json()["import_id"] is None
+    assert len(history(client, auth_headers)) == 2
+
+    # o que foi apagado à mão sai da conta do que o desfazer apagaria
+    one = next(e for e in saved(client, auth_headers) if e["description"] == "Notebook")
+    client.delete(f"/planning/entries/{one['id']}", headers=auth_headers)
+    assert history(client, auth_headers)[1]["remaining_entries"] == 2
+
+
+def test_undo_removes_only_what_the_import_created(
+    send: Send, client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    manual = {"kind": "expense", "due_date": "2026-08-01", "description": "Aluguel"}
+    created = client.post(
+        "/planning/entries", json={**manual, "expected_amount": "1500"}, headers=auth_headers
+    )
+    assert created.status_code == 201
+    first = send(receivables(*NOTEBOOK)).json()["import_id"]
+    second = send(receivables(LOAN)).json()["import_id"]
+    paid = next(e for e in saved(client, auth_headers) if e["description"] == "Notebook")
+    client.patch(f"/planning/entries/{paid['id']}", json={"status": "paid"}, headers=auth_headers)
+
+    response = client.delete(f"/planning/imports/{first}", headers=auth_headers)
+
+    assert response.status_code == 200, response.text
+    # leva também a parcela marcada como recebida depois da importação
+    assert response.json() == {"deleted_entries": 3}
+    assert sorted(e["description"] for e in saved(client, auth_headers)) == [
+        "Aluguel",
+        "Empréstimo",
+    ]
+    assert [r["id"] for r in history(client, auth_headers)] == [second]
+    # desfeita, a planilha entra de novo sem ser vista como duplicata
+    assert send(receivables(*NOTEBOOK)).json()["new_entries"] == 3
+
+
+def test_undo_stays_inside_the_workspace(
+    send: Send, client: TestClient, auth_headers: dict[str, str], other_headers: dict[str, str]
+) -> None:
+    import_id = send(receivables(LOAN)).json()["import_id"]
+
+    assert client.delete(f"/planning/imports/{import_id}", headers=other_headers).status_code == 404
+    assert history(client, other_headers) == []
+    assert len(saved(client, auth_headers)) == 1
+    assert client.delete("/planning/imports/999999", headers=auth_headers).status_code == 404
+
+
+def test_import_outlives_the_account_of_who_imported(
+    send: Send,
+    client: TestClient,
+    db: Session,
+    auth_headers: dict[str, str],
+    make_user: Callable[..., User],
+) -> None:
+    """Quem importou num workspace de outra pessoa e depois excluiu a conta: a importação
+    continua no histórico, sem o nome dela, e ainda pode ser desfeita."""
+    bruno = make_user(email="bruno@example.com", full_name="Bruno Costa")
+    casa = client.post("/workspaces", json={"name": "Casa"}, headers=auth_headers).json()["id"]
+    db.add(WorkspaceMember(workspace_id=casa, user_id=bruno.id, role=WorkspaceRole.EDITOR))
+    db.commit()
+    import_id = send(receivables(LOAN), headers=headers_for(bruno, casa)).json()["import_id"]
+    in_casa = {**auth_headers, "X-Workspace-Id": str(casa)}
+
+    assert client.delete("/users/me", headers=headers_for(bruno)).status_code == 204
+
+    [record] = history(client, in_casa)
+    assert (record["id"], record["created_by_id"], record["created_by_name"]) == (
+        import_id,
+        None,
+        None,
+    )
+    assert record["remaining_entries"] == 1
+    undone = client.delete(f"/planning/imports/{import_id}", headers=in_casa)
+    assert undone.json() == {"deleted_entries": 1}
+    assert saved(client, in_casa) == []

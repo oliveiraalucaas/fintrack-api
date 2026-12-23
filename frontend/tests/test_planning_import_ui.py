@@ -162,3 +162,161 @@ def test_viewer_cannot_import_a_sheet(
 
     assert not app.get("file_uploader")
     assert not [e for e in app.expander if e.label.startswith("Importar planilha")]
+
+
+# --- histórico e desfazer ------------------------------------------------------------------
+
+HISTORY = [
+    {
+        "id": 7,
+        "created_at": "2026-12-22T23:15:00Z",
+        "created_by_id": 1,
+        "created_by_name": "Bia Rocha",
+        "entry_count": 40,
+        "remaining_entries": 37,
+        "first_due_date": "2026-03-01",
+        "last_due_date": "2026-10-15",
+    },
+    {
+        "id": 3,
+        "created_at": "2026-12-20T13:05:00+00:00",
+        "created_by_id": None,
+        "created_by_name": None,
+        "entry_count": 4,
+        "remaining_entries": 4,
+        "first_due_date": "2026-08-05",
+        "last_due_date": "2026-08-05",
+    },
+]
+
+
+def with_history(fake_api: FakeApi) -> None:
+    fake_api.routes[("GET", "/planning/imports")] = HISTORY
+    for record in HISTORY:
+        deleted = {"deleted_entries": record["remaining_entries"]}
+        fake_api.routes[("DELETE", f"/planning/imports/{record['id']}")] = deleted
+
+
+def deletes(fake_api: FakeApi) -> list[str]:
+    return [c[1] for c in fake_api.calls if c[0] == "DELETE"]
+
+
+def click(app: AppTest, label: str) -> AppTest:
+    return run(next(b for b in app.button if b.label == label).click())
+
+
+def open_with_history(fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]) -> AppTest:
+    with_history(fake_api)
+    return open_page(run(as_member(logged_in(AppTest.from_file(APP)))), "Planejamento")
+
+
+def test_history_lists_each_import(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    app = open_with_history(fake_api, logged_in)
+
+    frame = next(d.value for d in app.dataframe if "Quando" in d.value.columns)
+    assert frame.to_dict("records") == [
+        {
+            "Quando": "22/12/2026 20:15",  # horário de Brasília
+            "Lançamentos": "37 de 40",  # 3 foram apagados à mão depois
+            "Período": "mar/2026 a out/2026",
+            "Por": "Bia Rocha",
+        },
+        {
+            "Quando": "20/12/2026 10:05",
+            "Lançamentos": "4",
+            "Período": "ago/2026",
+            "Por": "(saiu do app)",
+        },
+    ]
+
+
+def test_undo_asks_before_deleting(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    app = click(open_with_history(fake_api, logged_in), "Desfazer esta importação")
+
+    assert deletes(fake_api) == []
+    assert any("apaga os 37 lançamento(s)" in w.value for w in app.main.warning)
+
+    app = click(app, "Sim, desfazer")
+
+    assert deletes(fake_api) == ["/planning/imports/7"]
+    assert [s.value for s in app.success] == ["Importação desfeita: 37 lançamento(s) apagado(s)."]
+
+
+def test_undo_can_be_cancelled(fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]) -> None:
+    app = click(open_with_history(fake_api, logged_in), "Desfazer esta importação")
+
+    app = click(app, "Cancelar")
+
+    assert deletes(fake_api) == []
+    assert not [w for w in app.main.warning if "apaga os" in w.value]
+    assert [b.label for b in app.button if b.label == "Desfazer esta importação"]
+
+
+def test_choosing_another_import_needs_a_new_confirmation(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    app = click(open_with_history(fake_api, logged_in), "Desfazer esta importação")
+
+    app = run(app.selectbox(key="sheet-undo-choice").set_value(3))
+
+    assert not [b for b in app.button if b.label == "Sim, desfazer"]
+    app = click(click(app, "Desfazer esta importação"), "Sim, desfazer")
+    assert deletes(fake_api) == ["/planning/imports/3"]
+
+
+def test_undo_refreshes_the_preview(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    """Depois de desfazer, as linhas da planilha deixam de ser duplicatas: nova prévia."""
+    with_history(fake_api)
+    sheet_routes(fake_api, PREVIEW)
+    app = upload_sheet(fake_api, logged_in)
+    assert import_calls(fake_api) == ["true"]
+
+    click(click(app, "Desfazer esta importação"), "Sim, desfazer")
+
+    assert import_calls(fake_api) == ["true", "true"]
+
+
+def place_of(block: Any, label: str, at: tuple[int, ...] = ()) -> tuple[int, ...] | None:
+    """Onde a seção com esse título está no layout (é por aí que o navegador a reconhece)."""
+    for index, child in getattr(block, "children", {}).items():
+        if getattr(child, "type", None) == "expander" and child.label == label:
+            return (*at, index)
+        if found := place_of(child, label, (*at, index)):
+            return found
+    return None
+
+
+def test_undo_right_after_importing_keeps_the_section_in_place(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    """O aviso da importação some no clique seguinte. Se tudo abaixo dele mudasse de
+    posição, o navegador recriaria a seção fechada e a confirmação ficaria escondida."""
+    app = open_with_history(fake_api, logged_in)
+    notice = "Planilha importada: 4 lançamento(s) novo(s) em Pessoal."
+    app.session_state["notice"] = notice
+    app = run(app)
+    assert [s.value for s in app.main.success] == [notice]
+    section = "Importar planilha do Google Sheets"
+    before = place_of(app.main, section)
+    assert before is not None
+
+    app = click(app, "Desfazer esta importação")
+
+    assert not app.main.success  # o aviso já saiu
+    assert any("apaga os 37 lançamento(s)" in w.value for w in app.main.warning)
+    assert place_of(app.main, section) == before
+
+
+def test_no_history_before_the_first_import(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    app = open_page(run(as_member(logged_in(AppTest.from_file(APP)))), "Planejamento")
+
+    assert not [m for m in app.markdown if m.value == "**Importações feitas**"]
+    assert not [b for b in app.button if b.label == "Desfazer esta importação"]
