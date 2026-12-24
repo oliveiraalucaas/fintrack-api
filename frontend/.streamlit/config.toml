@@ -1,6 +1,47 @@
+# Tema "Azul confiança": claro e escuro seguem o aparelho da pessoa.
+# Cores conferidas no contraste WCAG AA (texto >= 4.5:1, barras >= 3:1).
 [theme]
-primaryColor = "#0f766e"
-base = "light"
+font = "'IBM Plex Sans':https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap"
+codeFont = "'IBM Plex Mono':https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap"
+headingFontWeights = [700, 600, 600, 600, 600, 600]
+headingFontSizes = ["32px", "26px", "20px", "17px", "15px", "13px"]
+metricValueFontSize = "1.45rem"
+metricValueFontWeight = 600
+baseRadius = "8px"
+showWidgetBorder = true
+showSidebarBorder = true
+
+[theme.light]
+primaryColor = "#1E40AF"
+backgroundColor = "#F8FAFC"
+secondaryBackgroundColor = "#EEF2F7"
+textColor = "#0F172A"
+linkColor = "#1D4ED8"
+borderColor = "#D3DBE6"
+greenColor = "#047857"
+redColor = "#DC2626"
+orangeColor = "#C2410C"
+chartCategoricalColors = ["#1E40AF", "#059669", "#DC2626", "#D97706", "#7C3AED", "#0891B2", "#DB2777", "#475569"]
+
+[theme.light.sidebar]
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#EEF2F7"
+
+[theme.dark]
+primaryColor = "#2563EB"
+backgroundColor = "#0F172A"
+secondaryBackgroundColor = "#1E293B"
+textColor = "#F1F5F9"
+linkColor = "#60A5FA"
+borderColor = "#334155"
+greenColor = "#34D399"
+redColor = "#F87171"
+orangeColor = "#FB923C"
+chartCategoricalColors = ["#60A5FA", "#34D399", "#F87171", "#FBBF24", "#A78BFA", "#22D3EE", "#F472B6", "#94A3B8"]
+
+[theme.dark.sidebar]
+backgroundColor = "#111C33"
+secondaryBackgroundColor = "#1E293B"
 
 [server]
 headless = true

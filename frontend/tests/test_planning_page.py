@@ -5,7 +5,7 @@ from typing import Any
 
 from streamlit.testing.v1 import AppTest
 
-from tests.conftest import APP, FakeApi
+from tests.conftest import APP, FakeApi, echarts
 from tests.test_app import open_page, run
 from tests.test_workspaces_ui import CASA, as_member
 
@@ -28,12 +28,12 @@ def test_planning_shows_spreadsheet_cards(
 
     metrics = {m.label: m.value for m in app.metric}
     assert metrics == {
-        "Entradas do mês": "R$ 8.100,00",
-        "Renda total": "R$ 8.850,00",
-        "Despesas do mês": "R$ 3.500,00",
-        "Saldo atual": "R$ 4.600,00",
-        "Previsão de sobra": "R$ 5.333,42",
-        "A receber de terceiros": "R$ 750,00",
+        "Entradas do mês": "R$ 8.100",
+        "Renda total": "R$ 8.850",
+        "Despesas do mês": "R$ 3.500",
+        "Saldo atual": "R$ 4.600",
+        "Previsão de sobra": "R$ 5.333",
+        "A receber": "R$ 750",
     }
     assert any("39,7% da renda total comprometida" in c.value for c in app.caption)
     expenses = app.dataframe[0].value
@@ -170,8 +170,8 @@ def chart_with_future_month(
     ]
     fake_api.routes[("GET", "/planning/summary")] = summary
     app = open_planning(fake_api, logged_in)
-    [chart] = app.get("vega_lite_chart")
-    return str(chart.proto)
+    [(_spec, frame, _alt)] = echarts(app)
+    return " ".join(frame["mes"])
 
 
 def test_balance_chart_without_salary_stops_at_selected_month(
@@ -179,8 +179,8 @@ def test_balance_chart_without_salary_stops_at_selected_month(
 ) -> None:
     spec = chart_with_future_month(fake_api, logged_in, "0.00")
 
-    assert "dez/2026" in spec
-    assert "jan/2099" not in spec
+    assert "dez/26" in spec
+    assert "jan/99" not in spec
 
 
 def test_balance_chart_with_salary_shows_future_months(
@@ -188,7 +188,7 @@ def test_balance_chart_with_salary_shows_future_months(
 ) -> None:
     spec = chart_with_future_month(fake_api, logged_in, "7200.00")
 
-    assert "jan/2099" in spec
+    assert "jan/99" in spec
 
 
 def test_salary_section_shows_current_value(

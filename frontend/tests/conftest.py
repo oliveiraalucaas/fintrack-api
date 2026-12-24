@@ -4,6 +4,8 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import pandas as pd
+import pyarrow as pa
 import pytest
 
 FRONTEND = Path(__file__).parent.parent
@@ -210,3 +212,18 @@ def logged_in() -> Callable[[Any], Any]:
         return app
 
     return _login
+
+
+def echarts(app: Any) -> list[tuple[dict[str, Any], pd.DataFrame | None, str]]:
+    """Cada gráfico ECharts da tela: (opções, tabela do dataset ou None, texto alternativo)."""
+    import json
+
+    found = []
+    for chart in app.get("echarts_chart"):
+        spec = json.loads(chart.proto.spec)
+        frames = {
+            d.name: pa.ipc.open_stream(d.data.data).read_pandas() for d in chart.proto.datasets
+        }
+        source = spec.get("dataset", {}).get("source", {}).get("name")
+        found.append((spec, frames.get(source), chart.proto.alt))
+    return found

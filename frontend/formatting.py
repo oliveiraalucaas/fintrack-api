@@ -13,5 +13,10 @@ def brl(value: str | float | Decimal) -> str:
     return f"-R$ {text}" if number < 0 else f"R$ {text}"
 
 
+def brl_whole(value: str | float | Decimal) -> str:
+    """'908.08' -> 'R$ 908': reais sem centavos, para rótulos curtos de gráfico."""
+    return brl(round(Decimal(str(value)))).removesuffix(",00")
+
+
 def percent(value: float | None) -> str:
     return "-" if value is None else f"{value:.1f}%".replace(".", ",")
