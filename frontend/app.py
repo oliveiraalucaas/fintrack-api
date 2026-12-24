@@ -38,7 +38,7 @@ reload_if_changed(charts)
 reload_if_changed(formatting)
 
 from api_client import ApiError, FinTrackClient, api_url  # noqa: E402
-from formatting import brl, brl_whole, percent  # noqa: E402
+from formatting import brl, brl_whole, month_before, percent  # noqa: E402
 
 DEMO_EMAIL = "demo@fintrack.dev"
 BRASILIA = ZoneInfo("America/Sao_Paulo")
@@ -101,12 +101,37 @@ def logo_svg(primary: str, text: str) -> str:
     )
 
 
-def metric_grid(key: str, items: list[tuple[str, str, str | None]], per_row: int) -> None:
+def metric_grid(
+    key: str,
+    items: list[tuple[str, str, str | None]],
+    per_row: int,
+    extras: dict[str, dict[str, Any]] | None = None,
+) -> None:
     """Cards de indicadores numa grade: até `per_row` por linha no computador; quando o
-    cartão ficaria estreito (celular), a grade tira colunas sozinha."""
+    cartão ficaria estreito (celular), a grade tira colunas sozinha. `extras` passa, por
+    rótulo, variação e minigráfico para o st.metric."""
     with st.grid(per_row, min_column_width=CARD_MIN_WIDTH, gap="small", key=f"metrics-{key}"):
         for label, value, help_text in items:
-            st.metric(label, value, help=help_text, border=True, height="stretch")
+            st.metric(
+                label,
+                value,
+                help=help_text,
+                border=True,
+                height="stretch",
+                **(extras or {}).get(label, {}),
+            )
+
+
+def previous_period(start: dt.date, end: dt.date) -> tuple[dt.date, dt.date]:
+    """Os mesmos dias do mês anterior: 1 a 24/12 compara com 1 a 24/11 (salário e contas
+    fixas caem nos mesmos dias, então a comparação é justa)."""
+    return month_before(start), month_before(end)
+
+
+def money_change(now: str | float, before: str | float) -> str:
+    """Diferença em reais inteiros, com sinal: '+R$ 120' ou '-R$ 80'."""
+    diff = float(now) - float(before)
+    return ("+" if diff >= 0 else "") + brl_whole(diff)
 
 
 def table(
@@ -424,7 +449,25 @@ def dashboard() -> None:
     api = client()
     params = {"start_date": start, "end_date": end, "account_id": account_id}
     summary = call(api.get, "/reports/summary", **params)
-
+    prev_start, prev_end = previous_period(start, end)
+    before = call(
+        api.get,
+        "/reports/summary",
+        start_date=prev_start,
+        end_date=prev_end,
+        account_id=account_id,
+    )
+    months = call(api.get, "/reports/monthly", account_id=account_id)["months"]
+    # só os meses com movimento: os vazios do começo do ano apertavam o gráfico
+    moved = [m for m in months if float(m["income"]) or float(m["expenses"])]
+    trend = moved[-6:]
+    compared = "vs. mês anterior"
+    rate_now, rate_before = summary["savings_rate"], before["savings_rate"]
+    rate_delta = (
+        f"{rate_now - rate_before:+.1f} p.p.".replace(".", ",", 1)
+        if rate_now is not None and rate_before is not None
+        else None
+    )
     metric_grid(
         "dash",
         [
@@ -434,6 +477,25 @@ def dashboard() -> None:
             ("Taxa de poupança", percent(summary["savings_rate"]), None),
         ],
         per_row=4,
+        extras={
+            "Receitas": {
+                "delta": money_change(summary["income"], before["income"]),
+                "delta_description": compared,
+                "chart_data": [float(m["income"]) for m in trend],
+            },
+            "Despesas": {
+                "delta": money_change(summary["expenses"], before["expenses"]),
+                "delta_color": "inverse",  # gastar mais é ruim: fica vermelho
+                "delta_description": compared,
+                "chart_data": [abs(float(m["expenses"])) for m in trend],
+            },
+            "Saldo": {
+                "delta": money_change(summary["net"], before["net"]),
+                "delta_description": compared,
+                "chart_data": [float(m["net"]) for m in trend],
+            },
+            "Taxa de poupança": {"delta": rate_delta, "delta_description": compared},
+        },
     )
 
     left, right = st.columns(2, gap="medium")
@@ -460,9 +522,6 @@ def dashboard() -> None:
                 f"com {biggest['valor']}",
             )
     with right, st.card("Receitas e despesas por mês", icon=":material/bar_chart:"):
-        months = call(api.get, "/reports/monthly", account_id=account_id)["months"]
-        # só os meses com movimento: os vazios do começo do ano apertavam o gráfico
-        moved = [m for m in months if float(m["income"]) or float(m["expenses"])]
         if not moved:
             st.caption("Nenhuma movimentação nos últimos 12 meses.")
         else:
@@ -483,10 +542,18 @@ def dashboard() -> None:
             )
 
     left, right = st.columns(2, gap="medium")
-    with left, st.card("Metas do mês", icon=":material/flag:"):
+    with left, st.card("Metas do mês", icon=":material/flag:") as card:
         budgets = call(api.get, "/budgets/status")["budgets"]
+        if can_edit():
+            with card.header_extras.popover("Metas", icon=":material/tune:"):
+                budgets_manager()
         if not budgets:
-            st.caption("Nenhuma meta cadastrada. Crie metas pela API em POST /budgets.")
+            st.caption(
+                "Nenhuma meta ainda. Use **Metas**, no canto deste cartão, para dar um "
+                "limite por mês a uma categoria."
+                if can_edit()
+                else "Nenhuma meta cadastrada."
+            )
         else:
             frame = pd.DataFrame(
                 {
@@ -579,6 +646,48 @@ def import_page() -> None:
 
 def rules_page() -> None:
     transactions_page("regras")
+
+
+def budgets_manager() -> None:
+    """Criar, mudar e remover o limite mensal de uma categoria de despesa."""
+    expense = {
+        c["id"]: c["name"] for c in call(client().get, "/categories") if c["kind"] == "expense"
+    }
+    current = {b["category_id"]: b for b in call(client().get, "/budgets")}
+    if not expense:
+        st.caption("Crie uma categoria de despesa primeiro, em Configurações.")
+        return
+    with st.form("budget-form", border=False):
+        category = st.selectbox(
+            "Categoria",
+            list(expense),
+            format_func=lambda c: expense[c] + (" (já tem meta)" if c in current else ""),
+        )
+        limit = st.number_input("Limite por mês (R$)", min_value=1.0, value=500.0, step=50.0)
+        if st.form_submit_button("Salvar meta", type="primary", width="stretch"):
+            if category in current:
+                budget_id = current[category]["id"]
+                call(client().patch, f"/budgets/{budget_id}", {"monthly_limit": money(limit)})
+            else:
+                call(
+                    client().post,
+                    "/budgets",
+                    {"category_id": category, "monthly_limit": money(limit)},
+                )
+            st.toast(f"Meta de {expense[category]}: {brl(limit)} por mês")
+            st.rerun()
+    if current:
+        st.divider()
+        target = st.selectbox(
+            "Remover a meta de",
+            list(current),
+            format_func=lambda c: expense.get(c, "?"),
+            key="budget-remove",
+        )
+        if st.button("Remover meta", icon=":material/delete:", width="stretch"):
+            call(client().delete, f"/budgets/{current[target]['id']}")
+            st.toast(f"Meta de {expense.get(target, '?')} removida")
+            st.rerun()
 
 
 def transactions_list() -> None:

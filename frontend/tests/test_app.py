@@ -1,9 +1,11 @@
+import datetime as dt
 from collections.abc import Callable, Iterator
 from typing import Any
 
 import api_client
 import httpx
 import pytest
+from formatting import month_before
 from streamlit.testing.v1 import AppTest
 from streamlit.util import calc_hash
 
@@ -255,3 +257,40 @@ def test_demo_account_has_no_delete_button(
 
     assert not any(b.label == "Excluir minha conta" for b in app.button)
     assert any("não pode ser excluída" in c.value for c in app.caption)
+
+
+def test_dashboard_compares_with_the_previous_period(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    app = run(logged_in(AppTest.from_file(APP)))
+
+    summaries = [c for c in fake_api.calls if c[1] == "/reports/summary"]
+    now, before = summaries[-2][2]["params"], summaries[-1][2]["params"]
+    start, end = (dt.date.fromisoformat(str(now[k])) for k in ("start_date", "end_date"))
+    # os mesmos dias do mês anterior
+    assert str(before["start_date"]) == str(month_before(start))
+    assert str(before["end_date"]) == str(month_before(end))
+    receitas = next(m for m in app.metric if m.label == "Receitas")
+    assert receitas.proto.delta == "+R$ 0"  # o falso devolve o mesmo resumo
+
+
+def test_budget_can_be_created_from_the_dashboard(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    fake_api.routes[("GET", "/budgets")] = []
+    fake_api.routes[("POST", "/budgets")] = {"id": 8, "category_id": 1, "monthly_limit": "300.00"}
+    app = run(logged_in(AppTest.from_file(APP)))
+
+    next(n for n in app.number_input if n.label == "Limite por mês (R$)").set_value(300.0)
+    run(next(b for b in app.button if b.label == "Salvar meta").click())
+
+    created = next(c for c in fake_api.calls if c[:2] == ("POST", "/budgets"))
+    assert created[2]["json"] == {"category_id": 1, "monthly_limit": "300.00"}
+
+
+@pytest.mark.parametrize(
+    ("day", "expected"),
+    [("2026-12-24", "2026-11-24"), ("2026-03-31", "2026-02-28"), ("2026-01-15", "2025-12-15")],
+)
+def test_month_before(day: str, expected: str) -> None:
+    assert month_before(dt.date.fromisoformat(day)) == dt.date.fromisoformat(expected)
