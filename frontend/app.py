@@ -697,7 +697,7 @@ def transactions_list() -> None:
     kind_label = middle.selectbox("Tipo", ["Todas", "Despesas", "Receitas"])
     only_uncategorized = right.checkbox("Só sem categoria")
     page_size = 50
-    page = st.columns([1, 5])[0].number_input("Página", min_value=1, value=1, step=1)
+    page = int(st.session_state.get("tx-page", 1))
 
     result = call(
         client().get,
@@ -711,7 +711,14 @@ def transactions_list() -> None:
         limit=page_size,
         offset=(int(page) - 1) * page_size,
     )
-    st.caption(f"{result['total']} transações encontradas")
+    pages = max(1, -(-int(result["total"]) // page_size))
+    bar = st.container(horizontal=True, vertical_alignment="center")
+    bar.caption(f"{result['total']} transações · página {min(page, pages)} de {pages}")
+    if pages > 1:
+        bar.number_input("Página", min_value=1, max_value=pages, step=1, key="tx-page", width=140)
+    if can_edit():
+        with bar.popover("Nova transação", icon=":material/add:"):
+            new_transaction_form()
     if not result["items"]:
         return
     names = categories()
@@ -729,7 +736,96 @@ def transactions_list() -> None:
     )
     if (authors := author_column(result["items"])) is not None:
         shown["Lançado por"] = authors
-    table(shown)
+    if not can_edit():
+        table(shown)
+        return
+    ids = list(frame["id"])
+    # a categoria se troca na própria tabela; o resto fica só para leitura
+    edited = st.data_editor(
+        shown,
+        hide_index=True,
+        width="stretch",
+        disabled=[c for c in shown.columns if c != "Categoria"],
+        key="tx-editor-" + hashlib.sha256(str(ids).encode()).hexdigest()[:12],
+        column_config={
+            "Descrição": MEDIUM,
+            "Valor": MONEY,
+            "Categoria": st.column_config.SelectboxColumn(
+                "Categoria",
+                options=["Sem categoria", *sorted(set(names.values()))],
+                required=True,
+                width=150,
+                help="Clique para trocar. A troca vale como categorização manual.",
+            ),
+        },
+    )
+    changed = [
+        i for i in range(len(shown)) if edited["Categoria"].iloc[i] != shown["Categoria"].iloc[i]
+    ]
+    if changed and st.button(
+        f"Salvar {len(changed)} categoria(s)", type="primary", icon=":material/save:"
+    ):
+        by_name = {name: category_id for category_id, name in names.items()}
+        for i in changed:
+            call(
+                client().patch,
+                f"/transactions/{ids[i]}",
+                {"category_id": by_name.get(edited["Categoria"].iloc[i])},
+            )
+        st.toast(f"{len(changed)} categoria(s) salva(s)")
+        st.rerun()
+    with st.expander("Excluir uma transação"):
+        labels = {
+            i: f"{shown['Data'].iloc[n]} · {shown['Descrição'].iloc[n]} · {shown['Valor'].iloc[n]}"
+            for n, i in enumerate(ids)
+        }
+        target = st.selectbox("Transação", ids, format_func=labels.__getitem__, key="tx-delete")
+        sure = st.checkbox("Confirmo a exclusão", key="tx-delete-sure")
+        if st.button("Excluir", icon=":material/delete:", disabled=not sure):
+            call(client().delete, f"/transactions/{target}")
+            st.toast("Transação excluída")
+            st.rerun()
+
+
+def new_transaction_form() -> None:
+    """Lançamento à mão, para o que não veio no extrato (dinheiro, Pix de outra conta...)."""
+    account_list = accounts()
+    if not account_list:
+        st.caption("Crie uma conta primeiro, em Configurações.")
+        return
+    by_id = {a["id"]: a["name"] for a in account_list}
+    names = categories()
+    with st.form("tx-new", border=False):
+        account = st.selectbox("Conta", list(by_id), format_func=by_id.__getitem__)
+        kind = st.segmented_control(
+            "Tipo", ["Despesa", "Receita"], default="Despesa", required=True
+        )
+        description = st.text_input("Descrição")
+        amount = st.number_input("Valor (R$)", min_value=0.01, value=None, step=1.0)
+        day = st.date_input("Data", value=dt.date.today(), format="DD/MM/YYYY")
+        category = st.selectbox(
+            "Categoria",
+            [None, *names],
+            format_func=lambda c: "Escolher pelas regras" if c is None else names[c],
+        )
+        if st.form_submit_button("Salvar", type="primary", width="stretch"):
+            if not description.strip() or not amount:
+                st.error("Preencha a descrição e o valor.")
+                return
+            signed = amount if kind == "Receita" else -amount
+            call(
+                client().post,
+                "/transactions",
+                {
+                    "account_id": account,
+                    "date": day.isoformat(),
+                    "description": description.strip(),
+                    "amount": money(signed),
+                    "category_id": category,
+                },
+            )
+            st.toast("Transação lançada")
+            st.rerun()
 
 
 def import_section() -> None:
@@ -739,7 +835,7 @@ def import_section() -> None:
     )
     account_list = accounts()
     if not account_list:
-        st.info("Crie uma conta primeiro (POST /accounts).")
+        st.info("Crie uma conta primeiro, em **Configurações > Contas e categorias**.")
         return
     by_name = {a["name"]: a["id"] for a in account_list}
     uploaded = None
@@ -760,27 +856,65 @@ def import_section() -> None:
             per_row=3,
         )
         if result["errors"]:
-            st.dataframe(pd.DataFrame(result["errors"]), hide_index=True)
+            st.dataframe(
+                pd.DataFrame(
+                    {
+                        "Linha": [e["line"] for e in result["errors"]],
+                        "Problema": [e["message"] for e in result["errors"]],
+                    }
+                ),
+                hide_index=True,
+            )
 
     st.subheader("Histórico")
     history = call(client().get, "/imports")
     if not history:
         st.caption("Nenhuma importação ainda.")
         return
-    frame = pd.DataFrame(history)
-    st.dataframe(
-        frame[["id", "filename", "format", "imported_count", "duplicate_count", "error_count"]],
-        hide_index=True,
-        width="stretch",
+    when = {h["id"]: statement_when(h) for h in history}
+    table(
+        pd.DataFrame(
+            {
+                "Quando": [when[h["id"]] for h in history],
+                "Arquivo": [h["filename"] for h in history],
+                "Formato": [FORMAT_LABEL.get(h["format"], h["format"]) for h in history],
+                "Importadas": [h["imported_count"] for h in history],
+                "Já existiam": [h["duplicate_count"] for h in history],
+                "Com erro": [h["error_count"] for h in history],
+                "Por": [h.get("created_by_name") or "—" for h in history],
+            }
+        ),
+        wide="Arquivo",
+        alt="Extratos importados, do mais recente para o mais antigo",
     )
     if not can_edit():
         return
-    to_undo = st.selectbox(
-        "Desfazer importação", frame["id"].tolist(), format_func=lambda i: f"#{i}"
-    )
-    if st.button("Desfazer (apaga as transações criadas por ela)"):
-        deleted = call(client().delete, f"/imports/{to_undo}")
-        st.success(f"{deleted['deleted_transactions']} transações apagadas.")
+    names = {h["id"]: f"{when[h['id']]} · {h['filename']}" for h in history}
+    with st.expander("Desfazer uma importação"):
+        to_undo = st.selectbox("Importação", list(names), format_func=names.__getitem__)
+        sure = st.checkbox("Apagar as transações que ela criou", key="undo-statement-sure")
+        if st.button("Desfazer", icon=":material/undo:", disabled=not sure):
+            deleted = call(client().delete, f"/imports/{to_undo}")
+            st.success(f"{deleted['deleted_transactions']} transações apagadas.")
+
+
+FORMAT_LABEL = {
+    "nubank_account_csv": "Nubank conta (CSV)",
+    "nubank_card_csv": "Nubank fatura (CSV)",
+    "generic_csv": "CSV genérico",
+    "ofx": "OFX",
+}
+MATCH_LABEL = {
+    "word": "palavra inteira",
+    "contains": "contém",
+    "starts_with": "começa com",
+    "exact": "igual a",
+}
+
+
+def statement_when(record: dict[str, Any]) -> str:
+    moment = dt.datetime.fromisoformat(record["created_at"].replace("Z", "+00:00"))
+    return moment.astimezone(BRASILIA).strftime("%d/%m/%Y %H:%M")
 
 
 def rules_section() -> None:
@@ -807,7 +941,7 @@ def rules_section() -> None:
     st.subheader("Testar uma descrição")
     with st.form("rule-test"):
         description = st.text_input("Descrição", value="UBER *TRIP")
-        amount = st.number_input("Valor", value=-25.0, step=1.0)
+        amount = st.number_input("Valor (negativo para despesa)", value=-25.0, step=1.0)
         if st.form_submit_button("Testar"):
             result = call(
                 client().post, "/rules/test", {"description": description, "amount": amount}
@@ -817,20 +951,81 @@ def rules_section() -> None:
             else:
                 st.info("Nenhuma regra se aplica.")
 
-    st.subheader(f"Regras atuais ({len(rules := call(client().get, '/rules'))})")
+    rules = call(client().get, "/rules")
     names = categories()
-    st.dataframe(
+    head = st.container(horizontal=True, vertical_alignment="bottom")
+    head.subheader(f"Regras atuais ({len(rules)})")
+    if can_edit():
+        with head.popover("Nova regra", icon=":material/add:"):
+            rule_form(names)
+    if not rules:
+        st.caption("Nenhuma regra ainda.")
+        return
+    table(
         pd.DataFrame(
             {
                 "Padrão": [r["pattern"] for r in rules],
-                "Tipo": [r["match_type"] for r in rules],
+                "Tipo": [MATCH_LABEL.get(r["match_type"], r["match_type"]) for r in rules],
                 "Categoria": [names.get(r["category_id"]) for r in rules],
                 "Prioridade": [r["priority"] for r in rules],
             }
         ),
-        hide_index=True,
-        width="stretch",
+        wide="Padrão",
+        alt="Regras de categorização, na ordem em que são aplicadas",
     )
+    if not can_edit():
+        return
+    with st.expander("Remover uma regra"):
+        labels = {
+            r["id"]: f"{r['pattern']} → {names.get(r['category_id'], '?')}"
+            for r in rules
+            if "id" in r
+        }
+        target = st.selectbox("Regra", list(labels), format_func=labels.__getitem__)
+        if st.button("Remover", icon=":material/delete:", disabled=target is None):
+            call(client().delete, f"/rules/{target}")
+            st.toast("Regra removida")
+            st.rerun()
+
+
+def rule_form(names: dict[int, str]) -> None:
+    if not names:
+        st.caption("Crie uma categoria primeiro, em Configurações.")
+        return
+    with st.form("rule-new", border=False):
+        pattern = st.text_input("Texto na descrição", placeholder="Ex.: uber")
+        match_type = st.selectbox(
+            "Como comparar", list(MATCH_LABEL.keys()), format_func=MATCH_LABEL.__getitem__
+        )
+        category = st.selectbox("Categoria", list(names), format_func=names.__getitem__)
+        priority = st.number_input(
+            "Prioridade",
+            min_value=0,
+            value=0,
+            step=1,
+            help="Maior vence quando duas regras servem.",
+        )
+        recategorize = st.checkbox("Aplicar já nas transações sem categoria", value=True)
+        if st.form_submit_button("Criar regra", type="primary", width="stretch"):
+            if not pattern.strip():
+                st.error("Escreva o texto que a descrição deve ter.")
+                return
+            call(
+                client().post,
+                "/rules",
+                {
+                    "pattern": pattern.strip(),
+                    "match_type": match_type,
+                    "category_id": category,
+                    "priority": int(priority),
+                },
+            )
+            if recategorize:
+                updated = call(client().post, "/transactions/recategorize")
+                st.toast(f"Regra criada; {updated['updated']} transações atualizadas")
+            else:
+                st.toast("Regra criada")
+            st.rerun()
 
 
 def export_page() -> None:

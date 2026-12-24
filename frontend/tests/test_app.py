@@ -294,3 +294,75 @@ def test_budget_can_be_created_from_the_dashboard(
 )
 def test_month_before(day: str, expected: str) -> None:
     assert month_before(dt.date.fromisoformat(day)) == dt.date.fromisoformat(expected)
+
+
+def test_category_is_edited_in_the_table(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    fake_api.routes[("GET", "/categories")] = [
+        {"id": 1, "name": "Mercado", "kind": "expense"},
+        {"id": 2, "name": "Lazer", "kind": "expense"},
+    ]
+    fake_api.routes[("PATCH", "/transactions/1")] = {"id": 1}
+    app = open_page(run(logged_in(AppTest.from_file(APP))), "Transações")
+
+    [editor] = [e for e in app.dataframe if "tx-editor" in str(e.proto)]
+    assert "Categoria" in editor.value.columns
+    assert not [b for b in app.button if b.label.startswith("Salvar 1")]  # nada mudou ainda
+
+
+def test_import_history_is_in_portuguese(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    fake_api.routes[("GET", "/imports")] = [
+        {
+            "id": 5,
+            "account_id": 1,
+            "filename": "extrato.csv",
+            "format": "nubank_card_csv",
+            "total_rows": 3,
+            "imported_count": 2,
+            "duplicate_count": 1,
+            "error_count": 0,
+            "created_by_id": 1,
+            "created_by_name": "Usuária Demo",
+            "created_at": "2026-12-10T15:30:00Z",
+        }
+    ]
+    app = open_page(run(logged_in(AppTest.from_file(APP))), "Importar extrato")
+
+    frame = app.dataframe[0].value
+    assert list(frame.columns) == [
+        "Quando",
+        "Arquivo",
+        "Formato",
+        "Importadas",
+        "Já existiam",
+        "Com erro",
+        "Por",
+    ]
+    assert frame.iloc[0]["Formato"] == "Nubank fatura (CSV)"
+    assert frame.iloc[0]["Quando"] == "10/12/2026 12:30"  # horário de Brasília
+    undo = next(s for s in app.selectbox if s.label == "Importação")
+    assert undo.options == ["10/12/2026 12:30 · extrato.csv"]
+
+
+def test_rule_is_created_from_the_screen(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    fake_api.routes[("POST", "/rules")] = {"id": 9}
+    fake_api.routes[("POST", "/transactions/recategorize")] = {"examined": 1, "updated": 1}
+    app = open_page(run(logged_in(AppTest.from_file(APP))), "Regras")
+
+    rules = app.dataframe[-1].value
+    assert rules.iloc[0]["Tipo"] == "palavra inteira"
+    next(t for t in app.text_input if t.label == "Texto na descrição").input("ifood")
+    run(next(b for b in app.button if b.label == "Criar regra").click())
+
+    created = next(c for c in fake_api.calls if c[:2] == ("POST", "/rules"))
+    assert created[2]["json"] == {
+        "pattern": "ifood",
+        "match_type": "word",
+        "category_id": 1,
+        "priority": 0,
+    }
