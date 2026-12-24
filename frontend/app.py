@@ -14,13 +14,13 @@ from types import ModuleType
 from typing import Any
 from zoneinfo import ZoneInfo
 
-import altair as alt
 import pandas as pd
 import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).parent))
 
 import api_client
+import charts
 import formatting
 
 
@@ -34,21 +34,17 @@ def reload_if_changed(module: ModuleType) -> None:
 
 
 reload_if_changed(api_client)
+reload_if_changed(charts)
 reload_if_changed(formatting)
 
 from api_client import ApiError, FinTrackClient, api_url  # noqa: E402
-from formatting import brl, percent  # noqa: E402
+from formatting import brl, brl_whole, percent  # noqa: E402
 
 DEMO_EMAIL = "demo@fintrack.dev"
 BRASILIA = ZoneInfo("America/Sao_Paulo")
 ADD_ANCHOR = "adicionar-registro"  # a dica do topo do Planejamento leva até este título
 DEMO_PASSWORD = "demo1234"  # noqa: S105 - conta pública de demonstração
-GREEN, RED = "#0f766e", "#e11d48"
-STATUS_LABEL = {
-    "ok": ":green[dentro da meta]",
-    "warning": ":orange[perto do limite]",
-    "exceeded": ":red[estourou]",
-}
+STATUS_LABEL = {"ok": "dentro da meta", "warning": "perto do limite", "exceeded": "estourou"}
 ROLE_LABEL = {"owner": "dono", "admin": "admin", "editor": "editor", "viewer": "leitor"}
 ROLE_HELP = {
     "admin": "Admin: lança, edita e gerencia membros e convites",
@@ -58,40 +54,21 @@ ROLE_HELP = {
 ROLE_RANK = {"viewer": 0, "editor": 1, "admin": 2, "owner": 3}
 DEFAULT_APP_URL = "https://lom-fintrack-api.streamlit.app"
 READ_ONLY = "Você é **leitor** neste workspace: pode consultar tudo, mas não alterar."
-# eixo em reais no formato brasileiro: 8000 -> 8.000
-BRL_AXIS = alt.Axis(labelExpr="replace(format(datum.value, ',.0f'), ',', '.')")
-
-st.set_page_config(page_title="FinTrack", page_icon="💰", layout="wide")
-
-
-# No celular (< 640 px) o Streamlit empilha as colunas, uma por linha: os cards de
-# indicadores ocupavam duas telas. Nos grupos de cards (containers com key "metrics-*")
-# as colunas ficam em pares e o valor usa uma fonte menor.
-MOBILE_CSS = """
-<style>
-@media (max-width: 640px) {
-  /* Todos os cards numa grade só de 2 por linha (cada linha de st.columns
-     quebraria sozinha em 2+1). */
-  [class*="st-key-metrics-"] {
-    flex-direction: row !important;
-    flex-wrap: wrap !important;
-    gap: 0.75rem 1rem !important;
-  }
-  [class*="st-key-metrics-"] > [data-testid="stLayoutWrapper"],
-  [class*="st-key-metrics-"] [data-testid="stHorizontalBlock"] {
-    display: contents !important;
-  }
-  [class*="st-key-metrics-"] [data-testid="stColumn"] {
-    flex: 0 0 calc(50% - 0.5rem) !important;
-    min-width: calc(50% - 0.5rem) !important;
-    width: calc(50% - 0.5rem) !important;
-  }
-  [class*="st-key-metrics-"] [data-testid="stMetricValue"] {
-    font-size: 1.45rem !important;
-  }
+# Sem config.toml (nos testes) as cores caem aqui; com ele, valem as do tema ativo.
+FALLBACK_COLORS = {
+    "primaryColor": "#1E40AF",
+    "textColor": "#0F172A",
+    "greenColor": "#059669",
+    "redColor": "#DC2626",
+    "orangeColor": "#D97706",
 }
-</style>
-"""
+# cartão abaixo desta largura (px) desce para a linha de baixo: no celular ficam dois por
+# linha, no computador cabem todos os pedidos
+CARD_MIN_WIDTH = 150
+
+st.set_page_config(
+    page_title="FinTrack", page_icon=":material/account_balance_wallet:", layout="wide"
+)
 
 # Coluna principal mais larga e o resto compacto: no celular, descrição, valor e status
 # aparecem sem precisar arrastar a tabela.
@@ -99,24 +76,54 @@ MEDIUM = st.column_config.TextColumn(width="medium")
 SMALL = st.column_config.TextColumn(width="small")
 
 
+def theme_color(name: str, mode: str | None = None) -> str:
+    """Cor do modo ativo (claro ou escuro), lida do config.toml: gráficos e selos seguem
+    o tema sem repetir as cores no código. `mode` fixa um modo."""
+    mode = mode or st.context.theme.type or "light"
+    for option in (f"theme.{mode}.{name}", f"theme.{name}"):
+        if value := st.get_option(option):
+            return str(value)
+    return FALLBACK_COLORS[name]
+
+
+def logo_svg(primary: str, text: str) -> str:
+    """Marca do FinTrack (carteira com linha de tendência) nas cores do tema."""
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="150" height="36" viewBox="0 0 150 36">'
+        f'<rect x="1" y="3" width="30" height="30" rx="8" fill="{primary}"/>'
+        '<path d="M8 23.5l5.5-5.5 4 4 7.5-8" fill="none" stroke="#fff" stroke-width="2.8"'
+        ' stroke-linecap="round" stroke-linejoin="round"/>'
+        f'<text x="40" y="25" fill="{text}" font-size="19" font-weight="700"'
+        ' font-family="Segoe UI, Helvetica, Arial, sans-serif">FinTrack</text></svg>'
+    )
+
+
 def metric_grid(key: str, items: list[tuple[str, str, str | None]], per_row: int) -> None:
-    """Cards de indicadores: `per_row` por linha no computador, dois por linha no celular."""
-    with st.container(key=f"metrics-{key}"):
-        for start in range(0, len(items), per_row):
-            columns = st.columns(per_row)
-            for column, (label, value, help_text) in zip(
-                columns, items[start : start + per_row], strict=False
-            ):
-                column.metric(label, value, help=help_text)
+    """Cards de indicadores numa grade: até `per_row` por linha no computador; quando o
+    cartão ficaria estreito (celular), a grade tira colunas sozinha."""
+    with st.grid(per_row, min_column_width=CARD_MIN_WIDTH, gap="small", key=f"metrics-{key}"):
+        for label, value, help_text in items:
+            st.metric(label, value, help=help_text, border=True, height="stretch")
 
 
-def table(frame: pd.DataFrame, wide: str = "Descrição") -> None:
-    """Tabela com a coluna `wide` média e as outras pequenas."""
+def table(
+    frame: pd.DataFrame,
+    wide: str = "Descrição",
+    alt: str | None = None,
+    extra: dict[str, Any] | None = None,
+) -> None:
+    """Tabela com a coluna `wide` média e as outras pequenas; `extra` troca a configuração
+    de colunas específicas (como os selos de status)."""
+    config: dict[str, Any] = {c: (MEDIUM if c == wide else SMALL) for c in frame.columns}
     st.dataframe(
-        frame,
-        hide_index=True,
-        width="stretch",
-        column_config={c: (MEDIUM if c == wide else SMALL) for c in frame.columns},
+        frame, hide_index=True, width="stretch", column_config=config | (extra or {}), alt=alt
+    )
+
+
+def status_badges(options: list[str], colors: list[str]) -> Any:
+    """Coluna de selos coloridos (um por linha): a cor acompanha o texto, nunca sozinha."""
+    return st.column_config.MultiselectColumn(
+        "Status", options=options, color=colors, width="small"
     )
 
 
@@ -411,92 +418,118 @@ def dashboard() -> None:
     metric_grid(
         "dash",
         [
-            ("Receitas", brl(summary["income"]), None),
-            ("Despesas", brl(summary["expenses"]), None),
-            ("Saldo", brl(summary["net"]), None),
+            ("Receitas", brl_whole(summary["income"]), None),
+            ("Despesas", brl_whole(summary["expenses"]), None),
+            ("Saldo", brl_whole(summary["net"]), None),
             ("Taxa de poupança", percent(summary["savings_rate"]), None),
         ],
         per_row=4,
     )
 
-    left, right = st.columns(2, gap="large")
-    with left:
-        st.subheader("Despesas por categoria")
+    left, right = st.columns(2, gap="medium")
+    with left, st.card("Despesas por categoria", icon=":material/donut_small:"):
         report = call(api.get, "/reports/by-category", **params)
-        frame = pd.DataFrame(report["categories"])
-        if frame.empty:
-            st.info("Nenhuma despesa no período.")
+        if not report["categories"]:
+            st.caption("Nenhuma despesa no período.")
         else:
-            frame["total"] = frame["total"].astype(float)
-            frame["valor"] = frame["total"].map(brl)
-            chart = (
-                alt.Chart(frame)
-                .mark_bar(color=RED, cornerRadiusEnd=3)
-                .encode(
-                    x=alt.X("total:Q", title="R$", axis=BRL_AXIS),
-                    y=alt.Y("category_name:N", sort="-x", title=None),
-                    tooltip=[
-                        alt.Tooltip("category_name:N", title="Categoria"),
-                        alt.Tooltip("valor:N", title="Total"),
-                        alt.Tooltip("percentage:Q", title="% do total"),
-                    ],
-                )
+            frame = pd.DataFrame(report["categories"])
+            frame = pd.DataFrame(
+                {
+                    "categoria": frame["category_name"],
+                    "total": frame["total"].astype(float),
+                    "valor": frame["total"].map(brl),
+                    "parte": frame["percentage"].astype(float).map(percent),
+                }
             )
-            st.altair_chart(chart, width="stretch")
-    with right:
-        st.subheader("Últimos 12 meses")
-        monthly = pd.DataFrame(call(api.get, "/reports/monthly", account_id=account_id)["months"])
-        long = monthly.melt(
-            id_vars="month", value_vars=["income", "expenses"], var_name="tipo", value_name="valor"
-        )
-        long["valor"] = long["valor"].astype(float)
-        long["tipo"] = long["tipo"].map({"income": "Receitas", "expenses": "Despesas"})
-        chart = (
-            alt.Chart(long)
-            .mark_bar()
-            .encode(
-                x=alt.X("month:N", title=None),
-                xOffset="tipo:N",
-                y=alt.Y("valor:Q", title="R$", axis=BRL_AXIS),
-                color=alt.Color(
-                    "tipo:N",
-                    scale=alt.Scale(domain=["Receitas", "Despesas"], range=[GREEN, RED]),
-                    legend=alt.Legend(orient="top", title=None),
-                ),
-                tooltip=["month:N", "tipo:N", alt.Tooltip("valor:Q", format=",.2f")],
+            biggest = frame.nlargest(1, "total").iloc[0]
+            st.echarts_chart(
+                charts.category_bars(frame),
+                key="grafico-categorias",
+                height=charts.bars_height(len(frame)),
+                alt=f"Despesas por categoria; a maior é {biggest['categoria']}, "
+                f"com {biggest['valor']}",
             )
-        )
-        st.altair_chart(chart, width="stretch")
+    with right, st.card("Receitas e despesas por mês", icon=":material/bar_chart:"):
+        months = call(api.get, "/reports/monthly", account_id=account_id)["months"]
+        # só os meses com movimento: os vazios do começo do ano apertavam o gráfico
+        moved = [m for m in months if float(m["income"]) or float(m["expenses"])]
+        if not moved:
+            st.caption("Nenhuma movimentação nos últimos 12 meses.")
+        else:
+            frame = pd.DataFrame(
+                {
+                    "mes": [short_month(m["month"]) for m in moved],
+                    "receitas": [float(m["income"]) for m in moved],
+                    "despesas": [abs(float(m["expenses"])) for m in moved],
+                    "receitas_txt": [brl(m["income"]) for m in moved],
+                    "despesas_txt": [brl(abs(float(m["expenses"]))) for m in moved],
+                }
+            )
+            st.echarts_chart(
+                charts.monthly_bars(frame, theme_color("greenColor"), theme_color("redColor")),
+                key="grafico-mensal",
+                alt=f"Receitas e despesas por mês, de {frame['mes'].iloc[0]} "
+                f"a {frame['mes'].iloc[-1]}",
+            )
 
-    left, right = st.columns(2, gap="large")
-    with left:
-        st.subheader("Metas do mês")
-        status = call(api.get, "/budgets/status")
-        if not status["budgets"]:
-            st.info("Nenhuma meta cadastrada. Crie metas pela API em POST /budgets.")
-        for budget in status["budgets"]:
-            st.progress(
-                min(budget["percentage_used"] / 100, 1.0),
-                text=(
-                    f"**{budget['category_name']}**: {brl(budget['spent'])} de "
-                    f"{brl(budget['monthly_limit'])} ({percent(budget['percentage_used'])}) "
-                    f"{STATUS_LABEL[budget['status']]}"
-                ),
+    left, right = st.columns(2, gap="medium")
+    with left, st.card("Metas do mês", icon=":material/flag:"):
+        budgets = call(api.get, "/budgets/status")["budgets"]
+        if not budgets:
+            st.caption("Nenhuma meta cadastrada. Crie metas pela API em POST /budgets.")
+        else:
+            frame = pd.DataFrame(
+                {
+                    "categoria": [b["category_name"] for b in budgets],
+                    "uso": [float(b["percentage_used"]) for b in budgets],
+                    "nivel": [charts.BUDGET_LEVEL[b["status"]] for b in budgets],
+                    # na ponta da barra, sem precisar passar o mouse: status e valores
+                    "rotulo": [
+                        f"{round(float(b['percentage_used']))}% · {STATUS_LABEL[b['status']]}\n"
+                        f"{brl_whole(b['spent'])} de {brl_whole(b['monthly_limit'])}"
+                        for b in budgets
+                    ],
+                    "detalhe": [
+                        f"{brl(b['spent'])} de {brl(b['monthly_limit'])} "
+                        f"({percent(float(b['percentage_used']))})"
+                        for b in budgets
+                    ],
+                }
             )
-    with right:
-        st.subheader("Maiores despesas")
+            over = [b["category_name"] for b in budgets if b["status"] == "exceeded"]
+            st.echarts_chart(
+                charts.budget_bars(
+                    frame,
+                    theme_color("greenColor"),
+                    theme_color("orangeColor"),
+                    theme_color("redColor"),
+                ),
+                height=charts.bars_height(len(frame), charts.BUDGET_ROW_HEIGHT),
+                key="grafico-metas",
+                alt="Uso das metas do mês; "
+                + (f"estourou: {', '.join(over)}" if over else "nenhuma estourou"),
+            )
+    with right, st.card("Maiores despesas", icon=":material/receipt_long:"):
         top = pd.DataFrame(call(api.get, "/reports/top-expenses", limit=8, **params)["items"])
         if top.empty:
-            st.info("Nenhuma despesa no período.")
+            st.caption("Nenhuma despesa no período.")
         else:
-            table(
+            # tabela simples: no celular o texto quebra em vez de cortar o valor, e não há
+            # barra de ferramentas por cima do cabeçalho
+            st.table(
                 pd.DataFrame(
                     {
                         "Descrição": top["description"],
-                        "Valor": top["amount"].map(brl),
+                        # espaço que não quebra: "R$" e o número ficam na mesma linha
+                        "Valor": top["amount"].map(
+                            lambda v: brl(abs(float(v))).replace(" ", "\u00a0")
+                        ),
                         "Data": pd.to_datetime(top["date"]).dt.strftime("%d/%m"),
                     }
-                )
+                ),
+                border="horizontal",
+                hide_index=True,
+                alt="As maiores despesas do período",
             )
 
 
@@ -687,6 +720,12 @@ def month_label(month: str) -> str:
     return f"{MONTH_NAMES[int(number) - 1]}/{year}"
 
 
+def short_month(month: str) -> str:
+    """'2026-01' -> 'jan/26': cabe deitado no eixo dos gráficos, mesmo no celular."""
+    year, number = month.split("-")[:2]
+    return f"{MONTH_NAMES[int(number) - 1]}/{year[2:]}"
+
+
 def money(value: float | None) -> str | None:
     return None if value is None else f"{value:.2f}"
 
@@ -726,7 +765,8 @@ def entries_frame(entries: list[dict[str, Any]], receivable: bool = False) -> pd
             row = {
                 "Descrição": e["description"],
                 "Valor": brl(e["actual_amount"] or e["expected_amount"]),
-                "Status": STATUS_TEXT[e["status"]],
+                # lista de um item: vira um selo colorido na tabela (status_badges)
+                "Status": [STATUS_TEXT[e["status"]]],
                 "Vencimento": due,
                 "Parcela": e.get("installment_label") or "",
                 "Pessoa": e.get("person") or "",
@@ -762,20 +802,24 @@ def planning_page() -> None:
     metric_grid(
         "plan",
         [
-            ("Entradas do mês", brl(data["total_income"]), salary_note(data)),
+            ("Entradas do mês", brl_whole(data["total_income"]), salary_note(data)),
             (
                 "Renda total",
-                brl(data["total_with_receivables"]),
+                brl_whole(data["total_with_receivables"]),
                 "Entradas + a receber de terceiros",
             ),
-            ("Despesas do mês", brl(data["expenses_total"]), None),
-            ("Saldo atual", brl(data["current_balance"]), "Entradas - despesas"),
+            ("Despesas do mês", brl_whole(data["expenses_total"]), None),
+            ("Saldo atual", brl_whole(data["current_balance"]), "Entradas - despesas"),
             (
                 "Previsão de sobra",
-                brl(data["forecast_surplus"]),
+                brl_whole(data["forecast_surplus"]),
                 "Renda total menos todas as contas previstas",
             ),
-            ("A receber de terceiros", brl(data["receivables_total"]), None),
+            (
+                "A receber",
+                brl_whole(data["receivables_total"]),
+                "Valores que outras pessoas devem a você",
+            ),
         ],
         per_row=3,
     )
@@ -790,7 +834,18 @@ def planning_page() -> None:
     if not data["expenses"]:
         st.info("Nenhuma despesa lançada neste mês.")
     else:
-        table(entries_frame(data["expenses"]))
+        table(
+            entries_frame(data["expenses"]),
+            alt="Despesas do mês, com valor, status e vencimento",
+            extra={
+                "Status": status_badges(
+                    [STATUS_TEXT["paid"], STATUS_TEXT["pending"]],
+                    # o selo tem sempre texto branco: os tons do modo claro, mais escuros,
+                    # passam de 4,5:1 nos dois modos (os do escuro davam 2:1)
+                    [theme_color("greenColor", "light"), theme_color("orangeColor", "light")],
+                )
+            },
+        )
     if data["expenses"] and can_edit():
         with st.form("plan-status"):
             st.markdown("**Alterar status**")
@@ -850,20 +905,19 @@ def planning_page() -> None:
         evolution = [m for m in evolution if m["month"] <= month]
     if evolution:
         st.subheader("Evolução do saldo")
-        frame = pd.DataFrame(evolution)
-        frame["balance"] = frame["balance"].astype(float)
-        frame["mês"] = frame["month"].map(month_label)
-        chart = (
-            alt.Chart(frame)
-            .mark_bar(cornerRadiusEnd=3)
-            .encode(
-                x=alt.X("mês:N", sort=list(frame["mês"]), title=None),
-                y=alt.Y("balance:Q", title="R$", axis=BRL_AXIS),
-                color=alt.condition(alt.datum.balance >= 0, alt.value(GREEN), alt.value(RED)),
-                tooltip=["mês:N", alt.Tooltip("balance:Q", title="Saldo", format=",.2f")],
-            )
+        frame = pd.DataFrame(
+            {
+                "mes": [short_month(m["month"]) for m in evolution],
+                "saldo": [float(m["balance"]) for m in evolution],
+                "saldo_txt": [brl(m["balance"]) for m in evolution],
+            }
         )
-        st.altair_chart(chart, width="stretch")
+        st.echarts_chart(
+            charts.balance_line(frame, theme_color("greenColor"), theme_color("redColor")),
+            height=300,
+            key="grafico-saldo",
+            alt=f"Saldo mês a mês, de {frame['mes'].iloc[0]} a {frame['mes'].iloc[-1]}",
+        )
 
     if not can_edit():
         return
@@ -1414,7 +1468,7 @@ def delete_account_section(user: dict[str, Any]) -> None:
 
 
 def main() -> None:
-    st.markdown(MOBILE_CSS, unsafe_allow_html=True)
+    st.logo(logo_svg(theme_color("primaryColor"), theme_color("textColor")), size="large")
     if token := st.query_params.get("convite"):
         st.session_state["invite_token"] = token  # guardado até entrar e aceitar
     google_session()
@@ -1447,7 +1501,6 @@ def main() -> None:
         st.session_state.pop("workspaces", None)
     user = st.session_state.get("user", {})
     with st.sidebar:
-        st.title("FinTrack")
         st.caption(f"Olá, {user.get('full_name', '')}")
         workspace_picker()
         if st.button("Sair", width="stretch"):

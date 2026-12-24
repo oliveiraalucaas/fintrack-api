@@ -7,7 +7,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 from streamlit.util import calc_hash
 
-from tests.conftest import APP, FakeApi
+from tests.conftest import APP, FakeApi, echarts
 
 # título do menu -> caminho na URL (o mesmo de PAGES em app.py)
 PAGE_PATHS = {
@@ -88,7 +88,7 @@ def test_login_page_and_demo_login(fake_api: FakeApi) -> None:
     assert app.session_state["token"] == "token-falso"
     login_call = next(c for c in fake_api.calls if c[1] == "/auth/login")
     assert login_call[2]["data"] == {"username": "demo@fintrack.dev", "password": "demo1234"}
-    assert [m.value for m in app.metric] == ["R$ 7.232,97", "R$ 2.496,17", "R$ 4.736,80", "65,5%"]
+    assert [m.value for m in app.metric] == ["R$ 7.233", "R$ 2.496", "R$ 4.737", "65,5%"]
 
 
 def test_wrong_password_shows_error(fake_api: FakeApi) -> None:
@@ -120,9 +120,11 @@ def test_dashboard_shows_budget_status(
 ) -> None:
     app = run(logged_in(AppTest.from_file(APP)))
 
-    texts = " ".join(str(getattr(e, "proto", "")) for e in app.get("progress"))
-    assert "R$ 550,25 de R$ 500,00" in texts
-    assert "estourou" in texts
+    [(spec, _frame, alt)] = [c for c in echarts(app) if "Uso das metas" in c[2]]
+    [mercado] = [d for d in spec["series"][0]["data"] if d["name"] == "Mercado"]
+    assert "R$ 550,25 de R$ 500,00" in mercado["tooltip"]["formatter"]
+    assert "estourou" in mercado["label"]["formatter"]  # escrito na barra: não só a cor
+    assert "estourou: Mercado" in alt
 
 
 def test_accepting_suggestion_creates_rule_and_recategorizes(
@@ -177,17 +179,17 @@ def test_transactions_page_formats_values(
     assert list(frame.columns)[:2] == ["Descrição", "Valor"]
 
 
-def test_metric_cards_are_in_a_mobile_grid(
+def test_metric_cards_are_in_a_responsive_grid(
     fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
 ) -> None:
-    """Os cards ficam num container "metrics-*", que o CSS põe em pares no celular."""
+    """Os cards ficam num st.grid com largura mínima: no celular caem em pares, sem CSS."""
     app = run(logged_in(AppTest.from_file(APP)))
 
-    css = next(m.value for m in app.markdown if "st-key-metrics-" in m.value)
-    assert "@media (max-width: 640px)" in css
-    grid = app.get("flex_container")
-    keys = [getattr(b.proto, "id", "") for b in grid] + [str(b.proto) for b in grid]
-    assert any("metrics-dash" in k for k in keys)
+    assert not [m for m in app.markdown if "<style" in m.value]
+    assert [m.label for m in app.metric] == ["Receitas", "Despesas", "Saldo", "Taxa de poupança"]
+    [grid] = [b for b in app.main.children.values() if getattr(b, "type", "") == "grid_container"]
+    assert "min_column_width_px: 150" in str(grid.proto)
+    assert [c.type for c in grid.children.values()] == ["metric"] * 4
 
 
 def test_link_to_a_page_while_logged_out_opens_it_after_login(fake_api: FakeApi) -> None:

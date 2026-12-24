@@ -2,6 +2,7 @@ from decimal import Decimal
 
 import api_client
 import httpx
+import pandas as pd
 import pytest
 from api_client import ApiError, FinTrackClient
 from formatting import brl, percent
@@ -58,3 +59,51 @@ def test_token_and_url(monkeypatch: pytest.MonkeyPatch) -> None:
         "headers": {"Authorization": "Bearer abc"},
         "params": {"limit": 5},
     }
+
+
+def test_brl_whole_rounds_to_reais() -> None:
+    from formatting import brl_whole
+
+    assert brl_whole("908.08") == "R$ 908"
+    assert brl_whole("1800.50") == "R$ 1.800"  # meio arredonda para o par, como o Decimal
+    assert brl_whole("12345.67") == "R$ 12.346"
+    assert brl_whole("-25.00") == "-R$ 25"
+
+
+def test_category_bars_sorts_biggest_first() -> None:
+    import charts
+
+    frame = pd.DataFrame(
+        {"categoria": ["A", "B"], "total": [10.0, 30.0], "valor": ["x", "y"], "parte": ["", ""]}
+    )
+    option = charts.category_bars(frame)
+    assert list(option["dataset"]["source"]["categoria"]) == ["B", "A"]
+    assert option["series"][0]["label"]["formatter"] == "{@valor}"
+
+
+def test_budget_bars_colors_by_level_and_scale_shows_overflow() -> None:
+    import charts
+
+    frame = pd.DataFrame(
+        {
+            "categoria": ["Mercado", "Lazer"],
+            "uso": [130.0, 20.0],
+            "nivel": [charts.BUDGET_LEVEL["exceeded"], charts.BUDGET_LEVEL["ok"]],
+            "rotulo": ["", ""],
+            "detalhe": ["", ""],
+        }
+    )
+    option = charts.budget_bars(frame, "#0a0", "#fa0", "#d00")
+    assert option["xAxis"]["max"] == 130.0  # a barra estourada não é cortada em 100%
+    colors = [d["itemStyle"]["color"] for d in option["series"][0]["data"]]
+    assert colors == ["#d00", "#0a0"]
+
+
+def test_balance_line_pieces_are_closed() -> None:
+    """Faixa aberta dos dois lados quebra o gradiente da linha no ECharts ("coord")."""
+    import charts
+
+    frame = pd.DataFrame({"mes": ["jan/26"], "saldo": [-5.0], "saldo_txt": ["-R$ 5,00"]})
+    pieces = charts.balance_line(frame, "#0a0", "#d00")["visualMap"]["pieces"]
+    assert {"lt": 0, "color": "#d00"} in pieces
+    assert any("gte" in p and "lte" in p for p in pieces)
