@@ -1,3 +1,4 @@
+import datetime as dt
 from decimal import Decimal
 from pathlib import Path
 
@@ -20,3 +21,9 @@ def brl_whole(value: str | float | Decimal) -> str:
 
 def percent(value: float | None) -> str:
     return "-" if value is None else f"{value:.1f}%".replace(".", ",")
+
+
+def month_before(day: dt.date) -> dt.date:
+    """O mesmo dia no mês anterior (31/03 vira 28 ou 29/02)."""
+    first = day.replace(day=1) - dt.timedelta(days=1)
+    return first.replace(day=min(day.day, first.day))

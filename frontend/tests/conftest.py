@@ -56,6 +56,7 @@ ROUTES: dict[tuple[str, str], Any] = {
             {"month": "2026-12", "income": "7232.97", "expenses": "2496.17", "net": "4736.80"}
         ]
     },
+    ("GET", "/budgets"): [{"id": 7, "category_id": 1, "monthly_limit": "500.00"}],
     ("GET", "/budgets/status"): {
         "budgets": [
             {
