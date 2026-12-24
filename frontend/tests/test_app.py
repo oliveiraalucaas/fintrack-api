@@ -18,6 +18,16 @@ PAGE_PATHS = {
     "Regras": "regras",
     "Exportar": "exportar",
     "Membros": "membros",
+    "Configurações": "configuracoes",
+    "Minha conta": "minha-conta",
+}
+# endereço antigo -> título da página que ele abre agora
+OPENS = {
+    "Importar extrato": "Transações",
+    "Regras": "Transações",
+    "Exportar": "Painel",
+    "Membros": "Configurações",
+    "Minha conta": "Configurações",
 }
 
 
@@ -111,7 +121,7 @@ def test_every_page_renders(
 
     open_page(app, page)
 
-    assert app.header[0].value.startswith(page.split()[0])
+    assert app.header[0].value == OPENS.get(page, page)
     assert not app.error
 
 
@@ -212,8 +222,8 @@ def test_login_page_links_privacy_and_terms(fake_api: FakeApi) -> None:
 
 
 def delete_section(app: AppTest) -> tuple[Any, Any]:
-    confirm = next(t for t in app.sidebar.text_input if t.key == "delete_confirm")
-    button = next(b for b in app.sidebar.button if b.label == "Excluir minha conta")
+    confirm = next(t for t in app.text_input if t.key == "delete_confirm")
+    button = next(b for b in app.button if b.label == "Excluir minha conta")
     return confirm, button
 
 
@@ -223,7 +233,7 @@ def test_delete_account_needs_confirmation_then_logs_out(
     fake_api.routes[("DELETE", "/users/me")] = httpx.Response(204)
     app = logged_in(AppTest.from_file(APP))
     app.session_state["user"] = {"id": 2, "email": "ana@example.com", "full_name": "Ana"}
-    run(app)
+    open_page(run(app), "Minha conta")
 
     confirm, button = delete_section(app)
     assert button.disabled  # sem digitar EXCLUIR não dá para clicar
@@ -241,7 +251,7 @@ def test_delete_account_needs_confirmation_then_logs_out(
 def test_demo_account_has_no_delete_button(
     fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
 ) -> None:
-    app = run(logged_in(AppTest.from_file(APP)))
+    app = open_page(run(logged_in(AppTest.from_file(APP))), "Minha conta")
 
-    assert not any(b.label == "Excluir minha conta" for b in app.sidebar.button)
-    assert any("não pode ser excluída" in c.value for c in app.sidebar.caption)
+    assert not any(b.label == "Excluir minha conta" for b in app.button)
+    assert any("não pode ser excluída" in c.value for c in app.caption)
