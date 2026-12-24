@@ -42,7 +42,6 @@ from formatting import brl, brl_whole, percent  # noqa: E402
 
 DEMO_EMAIL = "demo@fintrack.dev"
 BRASILIA = ZoneInfo("America/Sao_Paulo")
-ADD_ANCHOR = "adicionar-registro"  # a dica do topo do Planejamento leva até este título
 DEMO_PASSWORD = "demo1234"  # noqa: S105 - conta pública de demonstração
 STATUS_LABEL = {"ok": "dentro da meta", "warning": "perto do limite", "exceeded": "estourou"}
 ROLE_LABEL = {"owner": "dono", "admin": "admin", "editor": "editor", "viewer": "leitor"}
@@ -72,8 +71,12 @@ st.set_page_config(
 
 # Coluna principal mais larga e o resto compacto: no celular, descrição, valor e status
 # aparecem sem precisar arrastar a tabela.
-MEDIUM = st.column_config.TextColumn(width="medium")
+# Larguras em pixels somam ~340 no celular (descrição + valor + status), sem cortar
+# "R$ 1.800,00" nem a descrição.
+MEDIUM = st.column_config.TextColumn(width=150)
 SMALL = st.column_config.TextColumn(width="small")
+MONEY = st.column_config.TextColumn(width=100)
+MONEY_COLUMNS = {"Valor", "Previsto", "Total"}
 
 
 def theme_color(name: str, mode: str | None = None) -> str:
@@ -114,7 +117,9 @@ def table(
 ) -> None:
     """Tabela com a coluna `wide` média e as outras pequenas; `extra` troca a configuração
     de colunas específicas (como os selos de status)."""
-    config: dict[str, Any] = {c: (MEDIUM if c == wide else SMALL) for c in frame.columns}
+    config: dict[str, Any] = {
+        c: MEDIUM if c == wide else MONEY if c in MONEY_COLUMNS else SMALL for c in frame.columns
+    }
     st.dataframe(
         frame, hide_index=True, width="stretch", column_config=config | (extra or {}), alt=alt
     )
@@ -824,16 +829,15 @@ def entries_frame(entries: list[dict[str, Any]], receivable: bool = False) -> pd
 
 
 def planning_page() -> None:
-    st.header("Planejamento")
-    st.caption(
-        "Contas do mês, parcelas e valores a receber de outras pessoas, "
-        "com valor previsto e valor real."
-    )
+    head = st.container(horizontal=True, vertical_alignment="bottom")
+    head.header("Planejamento")
     if can_edit():  # quem só lê não tem onde lançar
-        st.caption(
-            f":material/south: Para lançar à mão, use [Adicionar registro](#{ADD_ANCHOR}), "
-            "no fim da página. Logo abaixo dele dá para importar a planilha do Google Sheets."
-        )
+        with head.popover("Adicionar", icon=":material/add:", type="primary"):
+            add_section()
+    st.caption(
+        "Contas do mês, parcelas e valores a receber de outras pessoas, com valor previsto "
+        "e valor real."
+    )
     api = client()
     current = dt.date.today().strftime("%Y-%m")
     months = call(api.get, "/planning/summary", month=current)["available_months"]
@@ -874,7 +878,25 @@ def planning_page() -> None:
 
     salary_section(month)
 
-    st.subheader(f"Despesas do mês ({len(data['expenses'])})")
+    expenses_tab, receivables_tab, balance_tab = st.tabs(
+        [
+            f"Despesas ({len(data['expenses'])})",
+            f"A receber ({len(data['receivables'])})",
+            "Evolução do saldo",
+        ]
+    )
+    with expenses_tab:
+        expenses_section(data)
+    with receivables_tab:
+        receivables_section(data)
+    with balance_tab:
+        balance_section(data, month)
+
+    if can_edit():
+        sheet_import_section(expanded=not months)  # sem nada lançado, a planilha é o atalho
+
+
+def expenses_section(data: dict[str, Any]) -> None:
     if not data["expenses"]:
         st.info("Nenhuma despesa lançada neste mês.")
     else:
@@ -891,8 +913,8 @@ def planning_page() -> None:
             },
         )
     if data["expenses"] and can_edit():
-        with st.form("plan-status"):
-            st.markdown("**Alterar status**")
+        with st.form("plan-status", border=True):
+            st.markdown("**Marcar como pago ou pendente**")
             by_label = {entry_label(e): e for e in data["expenses"]}
             chosen = st.selectbox("Lançamento", list(by_label))
             new_status = st.radio(
@@ -909,9 +931,10 @@ def planning_page() -> None:
                 st.toast(f"Status atualizado para {STATUS_TEXT[new_status]}")
                 st.rerun()
 
+
+def receivables_section(data: dict[str, Any]) -> None:
     left, right = st.columns([3, 2], gap="large")
     with left:
-        st.subheader(f"A receber ({len(data['receivables'])})")
         if not data["receivables"]:
             st.info("Nenhum valor pendente.")
         else:
@@ -929,7 +952,7 @@ def planning_page() -> None:
                     st.toast("Marcado como recebido")
                     st.rerun()
     with right:
-        st.subheader("Total por pessoa")
+        st.markdown("**Total por pessoa**")
         if not data["receivables_by_person"]:
             st.info("Nada pendente.")
         else:
@@ -942,13 +965,16 @@ def planning_page() -> None:
                 width="stretch",
             )
 
+
+def balance_section(data: dict[str, Any], month: str) -> None:
     # sem salário fixo, os meses futuros só têm as parcelas lançadas e ficariam negativos à
     # toa; com ele, a previsão dos próximos meses faz sentido
     evolution = data["balance_evolution"]
     if not float(data["salary"]):
         evolution = [m for m in evolution if m["month"] <= month]
-    if evolution:
-        st.subheader("Evolução do saldo")
+    if not evolution:
+        st.caption("Sem meses para mostrar.")
+    else:
         frame = pd.DataFrame(
             {
                 "mes": [short_month(m["month"]) for m in evolution],
@@ -963,15 +989,16 @@ def planning_page() -> None:
             alt=f"Saldo mês a mês, de {frame['mes'].iloc[0]} a {frame['mes'].iloc[-1]}",
         )
 
-    if not can_edit():
-        return
-    st.subheader("Adicionar registro", anchor=ADD_ANCHOR)
+
+def add_section() -> None:
+    """Lançar à mão: despesa ou entrada do mês, ou um valor que alguém vai devolver."""
+    st.markdown("**Adicionar registro**")
     entry_tab, receivable_tab = st.tabs(["Lançamento", "A receber"])
     with entry_tab:
         entry_form()
     with receivable_tab:
         receivable_form()
-    sheet_import_section(expanded=not months)  # sem nada lançado, a planilha é o atalho
+    st.caption("Para trazer tudo de uma vez, use **Importar planilha** no fim da página.")
 
 
 def sheet_import_summary(result: dict[str, Any], workspace: str) -> list[str]:
