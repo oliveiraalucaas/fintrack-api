@@ -43,8 +43,10 @@ def test_planning_shows_spreadsheet_cards(
     assert list(expenses["Parcela"]) == ["", "4/12"]
     assert list(expenses["Status"]) == ["Pago", "Pendente"]
     widths = {k: v.get("width") for k, v in json.loads(app.dataframe[0].proto.columns).items()}
-    assert widths["Descrição"] == "medium"
-    assert widths["Valor"] == widths["Status"] == widths["Previsto"] == "small"
+    # no celular (~350 px) descrição, valor e status cabem sem cortar "R$ 1.800,00"
+    assert widths["Descrição"] == 150
+    assert widths["Valor"] == widths["Previsto"] == 100
+    assert widths["Status"] == "small"
     receivables = app.dataframe[1].value
     assert list(receivables.columns)[:2] == ["Pessoa", "Valor"]
     assert list(receivables["Pessoa"]) == ["Bruno"]
@@ -233,27 +235,40 @@ def test_salary_not_defined(fake_api: FakeApi, logged_in: Callable[[AppTest], Ap
 # --- dica de onde lançar -----------------------------------------------------------------
 
 
-def hints(app: AppTest) -> list[str]:
-    return [c.value for c in app.caption if "Para lançar à mão" in c.value]
+def add_button(app: AppTest) -> list[Any]:
+    """O botão "Adicionar" do topo (um popover com os formulários)."""
+
+    def walk(block: Any) -> list[Any]:
+        found = []
+        for child in getattr(block, "children", {}).values():
+            if getattr(child, "type", None) == "popover" and 'label: "Adicionar"' in str(
+                child.proto
+            ):
+                found.append(child)
+            found += walk(child)
+        return found
+
+    return walk(app.main)
 
 
-def test_hint_points_to_where_records_are_added(
+def test_add_button_at_the_top_holds_the_forms(
     fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
 ) -> None:
     app = open_planning(fake_api, logged_in)
 
-    [hint] = hints(app)
-    assert "[Adicionar registro](#adicionar-registro)" in hint
-    assert "importar a planilha do Google Sheets" in hint
-    # o link do topo desce até este título
-    heading = next(h for h in app.subheader if h.value == "Adicionar registro")
-    assert heading.proto.anchor == "adicionar-registro"
+    [popover] = add_button(app)
+    inside = str(popover)
+    assert "Descrição" in inside and "Pessoa" in inside  # lançamento e a receber
+    tabs = [t.label for t in app.tabs]
+    assert tabs[:2] == ["Lançamento", "A receber"]  # dentro do "Adicionar"
+    assert tabs[2:5] == ["Despesas (2)", "A receber (1)", "Evolução do saldo"]
 
 
-def test_reader_gets_no_hint(fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]) -> None:
+def test_reader_gets_no_add_button(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
     fake_api.routes[("GET", "/workspaces")] = [{**CASA, "role": "viewer", "is_default": True}]
 
     app = open_page(run(as_member(logged_in(AppTest.from_file(APP)))), "Planejamento")
 
-    assert hints(app) == []
-    assert not [h for h in app.subheader if h.value == "Adicionar registro"]
+    assert add_button(app) == []
