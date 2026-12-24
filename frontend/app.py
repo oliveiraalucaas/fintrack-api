@@ -184,10 +184,12 @@ def demo_tip() -> None:
         return
     others = [w for w in load_workspaces() if w["id"] != st.session_state.get("workspace_id")]
     if others:
-        st.info(
-            f"A conta demo também participa do workspace **{others[0]['name']}**, dividido "
-            "com outra pessoa: troque no seletor **Workspace**, no menu lateral, para ver o "
-            "planejamento a dois e quem lançou cada gasto."
+        # aviso flutuante: some sozinho e não empurra a página para baixo
+        st.toast(
+            f"A demo também participa do workspace **{others[0]['name']}**, a dois. "
+            "Troque em **Workspace**, no menu lateral.",
+            icon=":material/group:",
+            duration="long",
         )
 
 
@@ -409,8 +411,11 @@ def period_filters(key: str) -> tuple[dt.date, dt.date, int | None]:
 
 
 def dashboard() -> None:
-    st.header("Painel")
+    head = st.container(horizontal=True, vertical_alignment="bottom")
+    head.header("Painel")
     start, end, account_id = period_filters("dash")
+    with head.popover("Baixar relatório", icon=":material/download:"):
+        export_section(start, end, account_id)
     api = client()
     params = {"start_date": start, "end_date": end, "account_id": account_id}
     summary = call(api.get, "/reports/summary", **params)
@@ -533,8 +538,45 @@ def dashboard() -> None:
             )
 
 
-def transactions_page() -> None:
+TRANSACTION_SECTIONS = {
+    "lista": "Lançamentos",
+    "importar": "Importar extrato",
+    "regras": "Regras",
+}
+
+
+def section_picker(key: str, sections: dict[str, str], default: str) -> str:
+    """Seções de uma página, guardadas no endereço (?aba=importar) para dar para compartilhar."""
+    return str(
+        st.segmented_control(
+            "Seção",
+            list(sections),
+            format_func=sections.__getitem__,
+            default=default,
+            required=True,
+            key=key,
+            bind="query-params",
+            label_visibility="collapsed",
+        )
+    )
+
+
+def transactions_page(section: str = "lista") -> None:
     st.header("Transações")
+    chosen = section_picker("aba", TRANSACTION_SECTIONS, section)
+    # só a seção escolhida roda: as outras não fazem chamadas à API
+    {"lista": transactions_list, "importar": import_section, "regras": rules_section}[chosen]()
+
+
+def import_page() -> None:
+    transactions_page("importar")
+
+
+def rules_page() -> None:
+    transactions_page("regras")
+
+
+def transactions_list() -> None:
     start, end, account_id = period_filters("tx")
     left, middle, right = st.columns([2, 1, 1])
     search = left.text_input("Buscar na descrição")
@@ -576,8 +618,7 @@ def transactions_page() -> None:
     table(shown)
 
 
-def import_page() -> None:
-    st.header("Importar extrato")
+def import_section() -> None:
     st.caption(
         "CSV da conta ou da fatura do Nubank, OFX ou CSV com colunas de data, descrição e valor. "
         "Reenviar o mesmo arquivo não duplica nada."
@@ -628,8 +669,7 @@ def import_page() -> None:
         st.success(f"{deleted['deleted_transactions']} transações apagadas.")
 
 
-def rules_page() -> None:
-    st.header("Regras de categorização")
+def rules_section() -> None:
     st.subheader("Sugestões")
     suggestions = call(client().get, "/rules/suggestions")
     if not suggestions:
@@ -680,18 +720,22 @@ def rules_page() -> None:
 
 
 def export_page() -> None:
-    st.header("Exportar relatório")
-    start, end, account_id = period_filters("export")
+    dashboard()  # o endereço antigo /exportar abre o Painel, onde fica "Baixar relatório"
+
+
+def export_section(start: dt.date, end: dt.date, account_id: int | None) -> None:
+    """Relatório do período escolhido no Painel, em Excel e PDF."""
     params = {"start_date": start, "end_date": end, "account_id": account_id}
     name = f"fintrack-relatorio-{start}_{end}"
-    if st.button("Gerar arquivos", type="primary"):
+    st.caption(f"Período do Painel: {start:%d/%m/%Y} a {end:%d/%m/%Y}.")
+    if st.button("Gerar arquivos", type="primary", width="stretch"):
         st.session_state["export"] = {
             "xlsx": call(client().download, "/reports/export", format="xlsx", **params),
             "pdf": call(client().download, "/reports/export", format="pdf", **params),
             "name": name,
         }
     files = st.session_state.get("export")
-    if files:
+    if files and files["name"] == name:  # arquivos de outro período não servem
         left, right = st.columns(2)
         left.download_button(
             "Baixar Excel",
@@ -1221,12 +1265,46 @@ def receivable_form() -> None:
 # ------------------------------------------------------------------ membros
 
 
+SETTINGS_SECTIONS = {"membros": "Membros", "conta": "Minha conta"}
+
+
+def settings_page(section: str = "membros") -> None:
+    st.header("Configurações")
+    chosen = section_picker("secao", SETTINGS_SECTIONS, section)
+    if chosen == "conta":
+        account_section(st.session_state.get("user", {}))
+    else:
+        members_section()
+
+
 def members_page() -> None:
+    settings_page("membros")
+
+
+def my_account_page() -> None:
+    settings_page("conta")
+
+
+def account_section(user: dict[str, Any]) -> None:
+    with st.container(border=True):
+        st.markdown(f"**{user.get('full_name', '')}**")
+        st.caption(user.get("email", ""))
+        if st.button("Sair", icon=":material/logout:"):
+            via_google = st.session_state.get("via_google")
+            st.session_state.clear()
+            if via_google:
+                st.logout()  # apaga também o cookie do Google, senão entraria de novo
+            st.rerun()
+    st.caption(f"[Documentação da API]({api_url()}/docs) · {legal_links()}")
+    # longe do "Sair", numa seção própria: apagar a conta não é um clique por engano
+    delete_account_section(user)
+
+
+def members_section() -> None:
     workspace = current_workspace()
     path = f"/workspaces/{workspace['id']}"
     my_role = workspace["role"]
     me = st.session_state.get("user", {}).get("id")
-    st.header("Membros")
     st.caption(
         f"Workspace **{workspace['name']}** · seu papel: **{ROLE_LABEL[my_role]}**. "
         "Quem participa vê os dados do workspace; o papel decide o que cada um pode fazer."
@@ -1428,10 +1506,16 @@ PAGES = {
     "Painel": (dashboard, "painel", ":material/dashboard:"),
     "Planejamento": (planning_page, "planejamento", ":material/event_note:"),
     "Transações": (transactions_page, "transacoes", ":material/receipt_long:"),
+    "Configurações": (settings_page, "configuracoes", ":material/settings:"),
+}
+# fora do menu, mas os endereços continuam abrindo (links salvos): cada um cai na seção
+# certa de uma das páginas acima
+HIDDEN_PAGES = {
     "Importar extrato": (import_page, "importar", ":material/upload_file:"),
     "Regras": (rules_page, "regras", ":material/rule:"),
     "Exportar": (export_page, "exportar", ":material/download:"),
     "Membros": (members_page, "membros", ":material/group:"),
+    "Minha conta": (my_account_page, "minha-conta", ":material/person:"),
 }
 # só no menu de quem administra o sistema (a API confere de novo a cada pedido)
 ADMIN_PAGES = {"Admin": (admin_page, "admin", ":material/admin_panel_settings:")}
@@ -1479,7 +1563,7 @@ def main() -> None:
         login = st.Page(login_page, title="Entrar", url_path="entrar", default=True)
         protected = [
             st.Page(login_page, title=title, url_path=path)
-            for title, (_fn, path, _icon) in {**PAGES, **ADMIN_PAGES}.items()
+            for title, (_fn, path, _icon) in {**PAGES, **HIDDEN_PAGES, **ADMIN_PAGES}.items()
         ]
         st.navigation([login, *protected], position="hidden").run()
         return
@@ -1491,6 +1575,10 @@ def main() -> None:
             for index, (title, (fn, path, icon)) in enumerate(
                 menu_pages(st.session_state.get("user", {})).items()
             )
+        ]
+        + [
+            st.Page(fn, title=title, url_path=path, icon=icon, visibility="hidden")
+            for title, (fn, path, icon) in HIDDEN_PAGES.items()
         ],
         position="top",
     )
@@ -1500,17 +1588,9 @@ def main() -> None:
         st.session_state["last_page"] = page.url_path
         st.session_state.pop("workspaces", None)
     user = st.session_state.get("user", {})
-    with st.sidebar:
+    with st.sidebar:  # só o que muda o conteúdo de todas as páginas: o workspace
         st.caption(f"Olá, {user.get('full_name', '')}")
         workspace_picker()
-        if st.button("Sair", width="stretch"):
-            via_google = st.session_state.get("via_google")
-            st.session_state.clear()
-            if via_google:
-                st.logout()  # apaga também o cookie do Google, senão entraria de novo
-            st.rerun()
-        st.caption(f"[Documentação da API]({api_url()}/docs) · {legal_links()}")
-        delete_account_section(user)
     # o aviso tem lugar fixo, vazio quando não há: ele some na rodada seguinte e, sem isso,
     # tudo abaixo mudaria de posição e o navegador recriaria fechadas as seções abertas
     # (como a confirmação de desfazer logo depois de importar)
@@ -1520,7 +1600,7 @@ def main() -> None:
     invite_banner()
     demo_tip()
     if not can_edit():
-        st.info(READ_ONLY)
+        st.caption(f":material/visibility: {READ_ONLY}")  # uma linha, sem caixa
     page.run()
 
 

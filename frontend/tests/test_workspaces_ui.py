@@ -63,7 +63,7 @@ def test_viewer_gets_read_only_pages(
 ) -> None:
     fake_api.routes[("GET", "/workspaces")] = [{**CASA, "role": "viewer", "is_default": True}]
     app = run(logged_in(AppTest.from_file(APP)))
-    assert any("leitor" in i.value for i in app.info)
+    assert any("pode consultar tudo" in c.value for c in app.caption)
 
     open_page(app, "Planejamento")
     # os botões de formulário (st.form_submit_button) também aparecem em app.button
@@ -82,7 +82,7 @@ def test_viewer_gets_read_only_pages(
 def test_editor_sees_the_forms(fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]) -> None:
     fake_api.routes[("GET", "/workspaces")] = [{**CASA, "is_default": True}]
     app = run(logged_in(AppTest.from_file(APP)))
-    assert not any("leitor" in i.value for i in app.info)
+    assert not any("pode consultar tudo" in c.value for c in app.caption)
 
     open_page(app, "Planejamento")
 
@@ -255,12 +255,12 @@ def test_changing_page_reloads_roles(
     """Se outra pessoa mudou o seu papel, a próxima página já mostra o papel novo."""
     fake_api.routes[("GET", "/workspaces")] = [{**CASA, "is_default": True}]
     app = run(logged_in(AppTest.from_file(APP)))
-    assert not any("leitor" in i.value for i in app.info)
+    assert not any("pode consultar tudo" in c.value for c in app.caption)
 
     fake_api.routes[("GET", "/workspaces")] = [{**CASA, "role": "viewer", "is_default": True}]
     open_page(app, "Planejamento")
 
-    assert any("leitor" in i.value for i in app.info)
+    assert any("pode consultar tudo" in c.value for c in app.caption)
 
 
 # --- conta demo ------------------------------------------------------------------------
@@ -287,11 +287,11 @@ def test_demo_login_points_to_the_shared_workspace(fake_api: FakeApi) -> None:
 
     run(next(b for b in app.button if b.label == "Entrar com a conta demo").click())
 
-    tips = [i.value for i in app.info if "também participa do workspace" in i.value]
+    tips = [t.value for t in app.toast if "também participa do workspace" in t.value]
     assert tips
     assert "**Casa**" in tips[0]
     run(app)  # a dica aparece uma vez só
-    assert not [i for i in app.info if "também participa do workspace" in i.value]
+    assert not [t for t in app.toast if "também participa do workspace" in t.value]
 
 
 def test_no_demo_tip_for_other_accounts(
@@ -303,4 +303,4 @@ def test_no_demo_tip_for_other_accounts(
 
     run(app)
 
-    assert not [i for i in app.info if "também participa do workspace" in i.value]
+    assert not [t for t in app.toast if "também participa do workspace" in t.value]

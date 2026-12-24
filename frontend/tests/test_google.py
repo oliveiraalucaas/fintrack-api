@@ -10,7 +10,7 @@ import streamlit
 from streamlit.testing.v1 import AppTest
 
 from tests.conftest import APP, FakeApi
-from tests.test_app import run
+from tests.test_app import open_page, run
 
 GOOGLE_BUTTON = "Entrar com o Google"
 AUTH_SECRETS = {
@@ -132,9 +132,9 @@ def test_logout_after_google_clears_google_cookie(fake_api: FakeApi, google: Any
     google_route(fake_api)
     google.user.is_logged_in = True
     google.user.tokens = {"id": "id-token-do-google"}
-    app = run(app_with_google())
+    app = open_page(run(app_with_google()), "Minha conta")
 
-    run(next(b for b in app.sidebar.button if b.label == "Sair").click())
+    run(next(b for b in app.button if b.label == "Sair").click())
 
     assert google.calls.logout == 1
 
@@ -142,8 +142,9 @@ def test_logout_after_google_clears_google_cookie(fake_api: FakeApi, google: Any
 def test_logout_after_password_login_does_not_touch_google(fake_api: FakeApi, google: Any) -> None:
     app = run(app_with_google())
     run(next(b for b in app.button if b.label == "Entrar com a conta demo").click())
+    open_page(app, "Minha conta")
 
-    run(next(b for b in app.sidebar.button if b.label == "Sair").click())
+    run(next(b for b in app.button if b.label == "Sair").click())
 
     assert google.calls.logout == 0
     assert "token" not in app.session_state
