@@ -692,3 +692,71 @@ def test_today_sends_to_the_uncategorized_transactions(
 
     assert app.header[0].value == "Transações"
     assert next(c for c in app.checkbox if c.label == "Só sem categoria").value is True
+
+
+def help_steps(app: AppTest) -> list[str]:
+    return [m.value for m in app.markdown if m.value.startswith("**") and ". " in m.value[:6]]
+
+
+def test_help_opens_alone_once_for_the_demo(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    app = logged_in(AppTest.from_file(APP))
+    app.session_state["help_seen"] = False
+    app = run(app)
+
+    steps = help_steps(app)
+    assert len(steps) == 8
+    assert steps[0].startswith("**1. Escolha o workspace e o mês**")
+    assert steps[7].startswith("**8. Divida com alguém**")
+    # passo 1 é o menu lateral: não tem para onde ir
+    assert len([b for b in app.button if b.label == "Ir para lá"]) == 7
+
+    app = run(next(b for b in app.sidebar.button if b.label == "Como usar").click())
+    assert len(help_steps(app)) == 8  # o botão abre de novo
+    app = run(app)
+    assert help_steps(app) == []  # e sozinho não abre mais
+
+
+def test_help_opens_alone_for_a_new_user_only(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    user = {"id": 2, "email": "nova@exemplo.com", "full_name": "Nova"}
+    fake_api.routes[("GET", "/users/me")] = user
+    app = logged_in(AppTest.from_file(APP))
+    app.session_state["user"] = user
+    app.session_state["help_seen"] = False
+    assert help_steps(run(app)) == []  # já tem contas
+
+    fake_api.routes[("GET", "/accounts")] = []
+    app = logged_in(AppTest.from_file(APP))
+    app.session_state["user"] = user
+    app.session_state["help_seen"] = False
+    assert len(help_steps(run(app))) == 8
+
+
+@pytest.mark.parametrize(
+    ("step", "header", "state"),
+    [
+        ("help-go-2", "Configurações", {"secao": "cadastros"}),
+        ("help-go-3", "Transações", {"aba": "importar"}),
+        ("help-go-4", "Transações", {"aba": "lista", "tx-uncategorized": True}),
+        ("help-go-6", "Planejamento", {}),
+        ("help-go-8", "Configurações", {"secao": "membros"}),
+    ],
+)
+def test_help_steps_go_to_the_right_place(
+    fake_api: FakeApi,
+    logged_in: Callable[[AppTest], AppTest],
+    step: str,
+    header: str,
+    state: dict[str, Any],
+) -> None:
+    app = run(logged_in(AppTest.from_file(APP)))
+    app = run(next(b for b in app.sidebar.button if b.label == "Como usar").click())
+
+    app = run(app.button(key=step).click())
+
+    assert app.header[0].value == header
+    for key, value in state.items():
+        assert app.session_state[key] == value

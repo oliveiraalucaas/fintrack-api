@@ -286,7 +286,11 @@ def test_demo_login_points_to_the_shared_workspace(fake_api: FakeApi) -> None:
     app = run(AppTest.from_file(APP))
 
     run(next(b for b in app.button if b.label == "Entrar com a conta demo").click())
+    # primeiro abre o "Como usar"; a dica espera, para não cobrir a janela no celular
+    assert any(m.value.startswith("**1. Escolha o workspace") for m in app.markdown)
+    assert not [t for t in app.toast if "também participa do workspace" in t.value]
 
+    run(app)
     tips = [t.value for t in app.toast if "também participa do workspace" in t.value]
     assert tips
     assert "**Casa**" in tips[0]

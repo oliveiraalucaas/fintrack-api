@@ -57,20 +57,27 @@ API REST de finanças pessoais em **Python + FastAPI**. Você importa o extrato 
 
 ## Interface web (Streamlit)
 
-A pasta [`frontend/`](frontend/) tem uma interface em **Streamlit 1.69** que consome a API, no ar em **https://lom-fintrack-api.streamlit.app** (Streamlit Community Cloud). Dá para entrar com a conta demo (botão principal da tela de entrar), com e-mail e senha ou com o Google. O menu tem quatro itens:
+A pasta [`frontend/`](frontend/) tem uma interface em **Streamlit 1.69** que consome a API, no ar em **https://lom-fintrack-api.streamlit.app** (Streamlit Community Cloud). Dá para entrar com a conta demo (botão principal da tela de entrar), com e-mail e senha ou com o Google. O menu tem cinco itens:
 
-- **Painel:** receitas, despesas, saldo e taxa de poupança comparados com os mesmos dias do mês anterior (com minigráfico dos últimos 6 meses), despesas por categoria, receitas e despesas por mês, metas do mês (criadas e ajustadas no próprio card) e maiores despesas. O relatório em Excel ou PDF sai do botão **Baixar relatório**. Quem acabou de criar a conta vê os primeiros passos que faltam.
-- **Planejamento:** contas do mês, parcelas e valores a receber de outras pessoas, com previsto e real, em abas (Despesas, A receber, Evolução do saldo); o botão **Adicionar** abre os formulários, e a planilha do Google Sheets pode ser importada com prévia, histórico e desfazer.
-- **Transações:** lançamentos com filtros e paginação, categoria editada direto na tabela, nova transação à mão e exclusão; importação de extratos CSV/OFX com histórico e desfazer; regras de categorização, sugestões a partir das correções e teste de uma descrição.
+- **Hoje** (página inicial): o que pede ação agora, cada item com o botão ao lado. Contas atrasadas ou que vencem em 7 dias (**Paguei**), transações do mês sem categoria (**Categorizar**), metas perto do limite (**Ver**) e o resumo do mês. Quem acabou de criar a conta vê os primeiros passos que faltam.
+- **Painel:** receitas, despesas, saldo e taxa de poupança comparados com os mesmos dias do mês anterior (com minigráfico dos últimos 6 meses), despesas por categoria, receitas e despesas por mês, metas do mês (criadas e ajustadas no próprio card) e maiores despesas. Clicar numa barra ou numa meta abre as transações daquela categoria. O relatório em Excel ou PDF sai do botão **Baixar relatório**.
+- **Planejamento:** contas do mês, parcelas e valores a receber de outras pessoas, com previsto e real, em abas (Despesas, A receber, Evolução do saldo). O status pago/pendente muda direto na tabela, e a planilha do Google Sheets pode ser importada com prévia, histórico e desfazer.
+- **Transações:** lançamentos com filtros (texto, categoria, tipo, só sem categoria) e paginação, categoria editada direto na tabela e exclusão; importação de extratos CSV/OFX que termina mostrando o que ficou sem categoria e as regras sugeridas, com histórico e desfazer; regras de categorização e teste de uma descrição.
 - **Configurações:** membros e convites por link, contas e categorias, e a sua conta (sair e excluir).
 
-Um seletor na barra lateral troca de workspace; quem é leitor vê tudo sem os formulários de edição. Com a conta demo, troque para o workspace **Casa** para ver o planejamento a dois: quem lançou cada gasto e a renda somando o salário das duas pessoas. O tema (azul, fonte IBM Plex Sans) segue o modo claro ou escuro do aparelho, e as telas foram conferidas no computador e no celular.
+O botão **Adicionar**, no topo de cada página, abre uma janela para lançar um gasto ou receita, uma conta do mês ou um valor a receber; dá para criar a conta e a categoria ali mesmo. A barra lateral tem o **workspace**, o **mês** (vale para todas as páginas e fica no endereço, `?mes=`, com a opção de um período personalizado) e o **Como usar**, um guia de oito passos com um botão "Ir para lá" em cada um; ele abre sozinho na primeira entrada da demo e de quem ainda não cadastrou nada.
 
-![Demonstração da interface: entrar com a demo, painel, transações, regras, planejamento e contas](docs/screenshots/demo.gif)
+Quem é leitor vê tudo sem os botões de edição. Com a conta demo, troque para o workspace **Casa** para ver o planejamento a dois: quem lançou cada gasto e a renda somando o salário das duas pessoas. O tema (azul, fonte IBM Plex Sans) segue o modo claro ou escuro do aparelho, e as telas foram conferidas no computador e no celular.
 
-![Painel: indicadores com comparação, gráficos e metas](docs/screenshots/streamlit-painel.png)
+![Demonstração da interface: entrar com a demo, guia Como usar, Hoje, Painel, Transações e planejamento a dois](docs/screenshots/demo.gif)
 
-![Transações: filtros, categoria editável na tabela e nova transação](docs/screenshots/streamlit-transacoes.png)
+![Hoje: contas a pagar com Paguei, transações sem categoria, metas perto do limite e resumo do mês](docs/screenshots/streamlit-hoje.png)
+
+![Como usar: oito passos, cada um com o botão Ir para lá](docs/screenshots/streamlit-como-usar.png)
+
+![Painel: indicadores com comparação e gráficos clicáveis](docs/screenshots/streamlit-painel.png)
+
+![Transações: filtros por texto, categoria e tipo, com a categoria editável na tabela](docs/screenshots/streamlit-transacoes.png)
 
 ![Planejamento a dois na Casa: quem lançou cada gasto](docs/screenshots/streamlit-planejamento-casa.png)
 
@@ -262,7 +269,8 @@ Os previews estão desativados (`ignoreCommand` em `vercel.json`): a validação
   - [x] Regras de exclusão de conta com workspace compartilhado e demo compartilhado
 - [x] Importar a planilha do Google Sheets (abas Lançamentos e A_Receber) no planejamento, com histórico e desfazer
 - [x] Painel da administração do sistema, só com totais
-- [x] Repaginação da interface (tema próprio, menu com quatro itens, gráficos ECharts, edição na própria tela e primeiros passos)
+- [x] Repaginação da interface (tema próprio, gráficos ECharts, edição na própria tela e primeiros passos)
+- [x] Fluxo com menos idas e vindas: tela Hoje, botão Adicionar único, mês global, importação que termina o trabalho, Painel clicável e guia Como usar
 
 ## Licença
 

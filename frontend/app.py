@@ -503,6 +503,100 @@ def add_button(where: Any, default: str = "transacao") -> None:
         add_dialog(default)
 
 
+# (título, o que fazer, página de destino, estado que a página lê ao abrir)
+HELP_STEPS: list[tuple[str, str, str | None, dict[str, Any]]] = [
+    (
+        "Escolha o workspace e o mês",
+        "No menu lateral. Todas as páginas mostram o mesmo workspace e o mesmo mês.",
+        None,
+        {},
+    ),
+    (
+        "Cadastre suas contas",
+        "Conta corrente, cartão, poupança... Cada transação pertence a uma conta.",
+        "configuracoes",
+        {"secao": "cadastros"},
+    ),
+    (
+        "Importe o extrato ou use Adicionar",
+        "Mande o CSV ou OFX do banco. Para um gasto solto, use o botão **Adicionar** "
+        "no topo de qualquer página.",
+        "transacoes",
+        {"aba": "importar"},
+    ),
+    (
+        "Categorize o que faltou e crie regras",
+        "Escolha a categoria na tabela. Com uma regra, as próximas importações já "
+        "chegam categorizadas.",
+        "transacoes",
+        {
+            "aba": "lista",
+            "tx-search": "",
+            "tx-category": None,
+            "tx-uncategorized": True,
+            "tx-kind": "Todas",
+            "tx-page": 1,
+        },
+    ),
+    (
+        "Defina metas no Painel",
+        "Botão **Metas** no Painel: um limite por mês para cada categoria.",
+        "painel",
+        {},
+    ),
+    (
+        "Planeje o mês",
+        "Salário, contas do mês e o que tem a receber. Marque o status direto na tabela.",
+        "planejamento",
+        {},
+    ),
+    (
+        "Use a tela Hoje",
+        "Contas vencendo, transações sem categoria e metas no limite, com a ação ao lado.",
+        "hoje",
+        {},
+    ),
+    (
+        "Divida com alguém",
+        "Em Configurações > Membros, convide quem divide as contas com você.",
+        "configuracoes",
+        {"secao": "membros"},
+    ),
+]
+
+
+def go_to(path: str, state: dict[str, Any]) -> None:
+    st.session_state.update(state)
+    st.switch_page(st.session_state["nav_pages"][path])
+
+
+@st.dialog("Como usar o FinTrack", width="medium")
+def help_dialog() -> None:
+    st.caption("Oito passos para sair da planilha. Dá para abrir de novo no menu lateral.")
+    for number, (title, text, path, state) in enumerate(HELP_STEPS, start=1):
+        # colunas fixas: com texto longo o botão ficaria ora ao lado, ora embaixo
+        step, go = st.columns([4, 1], vertical_alignment="center")
+        step.markdown(f"**{number}. {title}**  \n{text}")
+        if path and go.button(
+            "Ir para lá",
+            icon=":material/arrow_forward:",
+            type="tertiary",
+            key=f"help-go-{number}",
+            help=f"Abrir: {title}",
+        ):
+            go_to(path, state)
+
+
+def needs_help() -> bool:
+    """Abre sozinho na primeira vez de cada login: na demo e para quem ainda não tem nada."""
+    if st.session_state.get("help_seen"):
+        return False
+    st.session_state["help_seen"] = True
+    if is_demo():
+        return True
+    return can_edit() and not accounts()
+
+
 def period_picker() -> None:
     """Mês do app todo, na barra lateral: vale para Painel, Planejamento e Transações e
     fica no endereço (?mes=2026-12), então não se perde ao trocar de página."""
@@ -1077,7 +1171,9 @@ def transactions_list() -> None:
             "Valor": frame["amount"].map(brl),
             "Data": pd.to_datetime(frame["date"]).dt.strftime("%d/%m/%Y"),
             "Categoria": frame["category_id"].map(names).fillna("Sem categoria"),
-            "Origem": frame["categorized_by"].map({"rule": "regra", "manual": "manual"}),
+            "Origem": frame["categorized_by"]
+            .map({"rule": "regra", "manual": "manual"})
+            .fillna("—"),
             "Conta": frame["account_id"].map(account_names),
         }
     )
@@ -2505,6 +2601,12 @@ def main() -> None:
         st.caption(f"Olá, {user.get('full_name', '')}")
         workspace_picker()
         period_picker()
+        asked_help = st.button(
+            "Como usar", icon=":material/help:", key="help-open", width="stretch"
+        )
+    show_help = asked_help or needs_help()
+    if show_help:
+        help_dialog()
     # o aviso tem lugar fixo, vazio quando não há: ele some na rodada seguinte e, sem isso,
     # tudo abaixo mudaria de posição e o navegador recriaria fechadas as seções abertas
     # (como a confirmação de desfazer logo depois de importar)
@@ -2512,7 +2614,8 @@ def main() -> None:
     if notice := st.session_state.pop("notice", None):
         notice_slot.success(notice)
     invite_banner()
-    demo_tip()
+    if not show_help:  # o aviso flutuante cobriria o título da janela no celular
+        demo_tip()
     if not can_edit():
         st.caption(f":material/visibility: {READ_ONLY}")  # uma linha, sem caixa
     page.run()
