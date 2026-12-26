@@ -414,3 +414,50 @@ def test_demo_gets_no_first_steps(
     app = run(logged_in(AppTest.from_file(APP)))
 
     assert not [m for m in app.markdown if "Crie uma conta" in m.value]
+
+
+def month_picker(app: AppTest) -> Any:
+    return next(s for s in app.sidebar.selectbox if s.label == "Mês")
+
+
+def test_sidebar_month_drives_the_dashboard(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    app = run(logged_in(AppTest.from_file(APP)))
+    assert month_picker(app).value == dt.date.today().strftime("%Y-%m")
+
+    fake_api.calls.clear()
+    past = (dt.date.today().replace(day=1) - dt.timedelta(days=1)).replace(day=1)
+    app = run(month_picker(app).set_value(past.strftime("%Y-%m")))
+
+    summary = next(c for c in fake_api.calls if c[1] == "/reports/summary")[2]["params"]
+    assert str(summary["start_date"]) == str(past)  # mês passado: inteiro
+    assert dt.date.fromisoformat(str(summary["end_date"])).month == past.month
+    status = next(c for c in fake_api.calls if c[1] == "/budgets/status")[2]["params"]
+    assert status["month"] == past.strftime("%Y-%m")  # as metas também seguem o mês
+
+
+def test_sidebar_month_is_kept_across_pages(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    app = run(logged_in(AppTest.from_file(APP)))
+    app = run(month_picker(app).set_value("2026-11"))
+
+    fake_api.calls.clear()
+    app = open_page(app, "Planejamento")
+
+    plan = [c[2]["params"] for c in fake_api.calls if c[1] == "/planning/summary"]
+    assert plan and all(p["month"] == "2026-11" for p in plan)
+    assert month_picker(app).value == "2026-11"
+
+
+def test_custom_period_asks_for_the_dates(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    app = run(logged_in(AppTest.from_file(APP)))
+    app = run(month_picker(app).set_value("personalizado"))
+
+    [period] = [d for d in app.sidebar.date_input if d.label == "Período"]
+    app = run(period.set_value((dt.date(2026, 3, 1), dt.date(2026, 3, 15))))
+    summary = [c for c in fake_api.calls if c[1] == "/reports/summary"][-2][2]["params"]
+    assert (str(summary["start_date"]), str(summary["end_date"])) == ("2026-03-01", "2026-03-15")

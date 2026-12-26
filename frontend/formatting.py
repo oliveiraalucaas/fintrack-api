@@ -27,3 +27,28 @@ def month_before(day: dt.date) -> dt.date:
     """O mesmo dia no mês anterior (31/03 vira 28 ou 29/02)."""
     first = day.replace(day=1) - dt.timedelta(days=1)
     return first.replace(day=min(day.day, first.day))
+
+
+def month_options(today: dt.date, back: int = 23, ahead: int = 12) -> list[str]:
+    """Meses 'AAAA-MM' do seletor global: dois anos para trás e um para a frente (parcelas
+    e contas futuras do planejamento), do mais antigo para o mais novo."""
+    base = today.year * 12 + today.month - 1
+    return [f"{(base + i) // 12}-{(base + i) % 12 + 1:02d}" for i in range(-back, ahead + 1)]
+
+
+def month_range(month: str, today: dt.date) -> tuple[dt.date, dt.date]:
+    """Primeiro e último dia do mês; no mês corrente, até hoje (a comparação com o mês
+    anterior usa os mesmos dias, então um mês pela metade não parece uma queda)."""
+    year, number = (int(p) for p in month.split("-"))
+    first = dt.date(year, number, 1)
+    last = (first.replace(day=28) + dt.timedelta(days=4)).replace(day=1) - dt.timedelta(days=1)
+    if (year, number) == (today.year, today.month):
+        last = today
+    return first, last
+
+
+def period_text(start: dt.date, end: dt.date) -> str:
+    """'01/12 a 26/12/2026', ou com os dois anos quando eles mudam."""
+    if start.year == end.year:
+        return f"{start:%d/%m} a {end:%d/%m/%Y}"
+    return f"{start:%d/%m/%Y} a {end:%d/%m/%Y}"

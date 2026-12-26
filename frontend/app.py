@@ -38,7 +38,15 @@ reload_if_changed(charts)
 reload_if_changed(formatting)
 
 from api_client import ApiError, FinTrackClient, api_url  # noqa: E402
-from formatting import brl, brl_whole, month_before, percent  # noqa: E402
+from formatting import (  # noqa: E402
+    brl,
+    brl_whole,
+    month_before,
+    month_options,
+    month_range,
+    percent,
+    period_text,
+)
 
 DEMO_EMAIL = "demo@fintrack.dev"
 BRASILIA = ZoneInfo("America/Sao_Paulo")
@@ -429,21 +437,62 @@ def categories() -> dict[int, str]:
     return {c["id"]: c["name"] for c in call(client().get, "/categories")}
 
 
-def period_filters(key: str) -> tuple[dt.date, dt.date, int | None]:
+CUSTOM_PERIOD = "personalizado"
+
+
+def period_picker() -> None:
+    """Mês do app todo, na barra lateral: vale para Painel, Planejamento e Transações e
+    fica no endereço (?mes=2026-12), então não se perde ao trocar de página."""
     today = dt.date.today()
-    account_list = accounts()
-    left, right = st.columns([2, 1])
-    with left:
-        chosen = st.date_input(
+    options = [*month_options(today), CUSTOM_PERIOD]
+    st.selectbox(
+        "Mês",
+        options,
+        index=options.index(today.strftime("%Y-%m")),
+        format_func=lambda m: "Período personalizado" if m == CUSTOM_PERIOD else month_label(m),
+        key="mes",
+        bind="query-params",
+    )
+    if st.session_state.get("mes") == CUSTOM_PERIOD:
+        st.date_input(
             "Período",
             value=(today.replace(day=1), today),
             format="DD/MM/YYYY",
-            key=f"{key}-period",
+            key="periodo",
         )
-    with right:
-        options = {"Todas as contas": None} | {a["name"]: a["id"] for a in account_list}
-        account = st.selectbox("Conta", list(options), key=f"{key}-account")
-    start, end = chosen if isinstance(chosen, tuple) and len(chosen) == 2 else (today, today)
+
+
+def selected_period() -> tuple[dt.date, dt.date]:
+    today = dt.date.today()
+    month = st.session_state.get("mes") or today.strftime("%Y-%m")
+    if month == CUSTOM_PERIOD:
+        chosen = st.session_state.get("periodo")
+        if isinstance(chosen, (tuple, list)) and len(chosen) == 2:
+            return chosen[0], chosen[1]
+        return today.replace(day=1), today  # só uma data escolhida até agora
+    try:
+        return month_range(month, today)
+    except ValueError:  # endereço com um mês inválido
+        return month_range(today.strftime("%Y-%m"), today)
+
+
+def selected_month() -> str:
+    """O mês 'AAAA-MM' do planejamento: no período personalizado, o mês do início."""
+    return selected_period()[0].strftime("%Y-%m")
+
+
+def period_filters(key: str) -> tuple[dt.date, dt.date, int | None]:
+    """O período vem da barra lateral; aqui só a conta (e o lembrete de qual é o período)."""
+    start, end = selected_period()
+    account_list = accounts()
+    options = {"Todas as contas": None} | {a["name"]: a["id"] for a in account_list}
+    row = st.container(horizontal=True, vertical_alignment="center")
+    account = row.selectbox(
+        "Conta", list(options), key=f"{key}-account", label_visibility="collapsed", width=260
+    )
+    row.caption(
+        f":material/calendar_month: {period_text(start, end)} · troque em **Mês**, no menu lateral"
+    )
     return start, end, options[account]
 
 
@@ -579,7 +628,7 @@ def dashboard() -> None:
 
     left, right = st.columns(2, gap="medium")
     with left, st.card("Metas do mês", icon=":material/flag:") as card:
-        budgets = call(api.get, "/budgets/status")["budgets"]
+        budgets = call(api.get, "/budgets/status", month=start.strftime("%Y-%m"))["budgets"]
         if can_edit():
             with card.header_extras.popover("Metas", icon=":material/tune:"):
                 budgets_manager()
@@ -1179,13 +1228,12 @@ def planning_page() -> None:
         "e valor real."
     )
     api = client()
-    current = dt.date.today().strftime("%Y-%m")
-    months = call(api.get, "/planning/summary", month=current)["available_months"]
-    options = sorted(set(months) | {current})
-    month = st.selectbox(
-        "Mês", options, index=options.index(current), format_func=month_label, key="plan-month"
-    )
+    month = selected_month()
     data = call(api.get, "/planning/summary", month=month)
+    months = data["available_months"]
+    st.caption(
+        f":material/calendar_month: {month_label(month)} · troque em **Mês**, no menu lateral"
+    )
 
     metric_grid(
         "plan",
@@ -2060,6 +2108,7 @@ def main() -> None:
     with st.sidebar:  # só o que muda o conteúdo de todas as páginas: o workspace
         st.caption(f"Olá, {user.get('full_name', '')}")
         workspace_picker()
+        period_picker()
     # o aviso tem lugar fixo, vazio quando não há: ele some na rodada seguinte e, sem isso,
     # tudo abaixo mudaria de posição e o navegador recriaria fechadas as seções abertas
     # (como a confirmação de desfazer logo depois de importar)
