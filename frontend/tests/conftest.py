@@ -60,6 +60,8 @@ ROUTES: dict[tuple[str, str], Any] = {
     ("GET", "/budgets/status"): {
         "budgets": [
             {
+                "budget_id": 7,
+                "category_id": 1,
                 "category_name": "Mercado",
                 "spent": "550.25",
                 "monthly_limit": "500.00",

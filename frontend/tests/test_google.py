@@ -87,7 +87,7 @@ def test_back_from_google_exchanges_id_token(fake_api: FakeApi, google: Any) -> 
     assert exchange[2]["json"] == {"id_token": "id-token-do-google"}
     assert app.session_state["token"] == "token-google"
     assert app.session_state["via_google"] is True
-    assert app.header[0].value.startswith("Painel")
+    assert app.header[0].value == "Hoje"  # entrou e caiu na página inicial
     assert not app.success  # conta já era do Google: nenhum aviso
 
 
