@@ -228,3 +228,12 @@ def echarts(app: Any) -> list[tuple[dict[str, Any], pd.DataFrame | None, str]]:
         source = spec.get("dataset", {}).get("source", {}).get("name")
         found.append((spec, frames.get(source), chart.proto.alt))
     return found
+
+
+def open_add(app: Any, choice: str | None = None) -> Any:
+    """Clica em "Adicionar" (o botão do topo da página) e escolhe o que registrar."""
+    app = next(b for b in app.button if b.label == "Adicionar").click().run(timeout=30)
+    if choice is not None:
+        picker = next(g for g in app.button_group if g.label == "O que você quer registrar?")
+        app = picker.set_value(choice).run(timeout=30)
+    return app

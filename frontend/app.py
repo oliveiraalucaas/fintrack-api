@@ -440,6 +440,66 @@ def categories() -> dict[int, str]:
 CUSTOM_PERIOD = "personalizado"
 
 
+def create_category(name: str, kind: str) -> int:
+    created = call(client().post, "/categories", {"name": name.strip(), "kind": kind})
+    return int(created["id"])
+
+
+def account_form(key: str = "account-new") -> None:
+    """Nova conta (banco, cartão, dinheiro): em Configurações e onde ela faltar."""
+    with st.form(key, border=True):
+        st.markdown("**Nova conta**")
+        left, right = st.columns(2, vertical_alignment="bottom")
+        name = left.text_input("Nome", placeholder="Ex.: Nubank")
+        kind = right.selectbox("Tipo", list(ACCOUNT_TYPE), format_func=ACCOUNT_TYPE.__getitem__)
+        if st.form_submit_button("Criar conta", icon=":material/add:"):
+            if not name.strip():
+                st.error("Dê um nome para a conta.")
+            else:
+                call(client().post, "/accounts", {"name": name.strip(), "type": kind})
+                st.toast(f"Conta {name.strip()} criada")
+                st.rerun()
+
+
+# ------------------------------------------------------------------ adicionar (todas as páginas)
+
+ADD_CHOICES = {
+    "transacao": "Gasto ou receita",
+    "conta": "Conta do mês",
+    "receber": "A receber",
+}
+ADD_HELP = {
+    "transacao": "Algo que já aconteceu e não veio no extrato (dinheiro, Pix de outra conta...). "
+    "Entra em Transações e no Painel.",
+    "conta": "Uma conta ou entrada prevista para o mês, com parcelas se tiver. Entra no "
+    "Planejamento, onde você marca quando pagar.",
+    "receber": "Um valor que outra pessoa vai devolver para você. Entra no Planejamento, "
+    "em A receber.",
+}
+
+
+@st.dialog("Adicionar", width="medium")
+def add_dialog(default: str) -> None:
+    choice = st.segmented_control(
+        "O que você quer registrar?",
+        list(ADD_CHOICES),
+        format_func=ADD_CHOICES.__getitem__,
+        default=default,
+        required=True,
+        key=f"add-choice-{default}",
+    )
+    st.caption(ADD_HELP[choice])
+    {"transacao": new_transaction_form, "conta": entry_form, "receber": receivable_form}[choice]()
+
+
+def add_button(where: Any, default: str = "transacao") -> None:
+    """O mesmo "Adicionar" no topo de cada página; muda só a opção que vem marcada."""
+    if can_edit() and where.button(
+        "Adicionar", icon=":material/add:", type="primary", key="add-open"
+    ):
+        add_dialog(default)
+
+
 def period_picker() -> None:
     """Mês do app todo, na barra lateral: vale para Painel, Planejamento e Transações e
     fica no endereço (?mes=2026-12), então não se perde ao trocar de página."""
@@ -474,6 +534,14 @@ def selected_period() -> tuple[dt.date, dt.date]:
         return month_range(month, today)
     except ValueError:  # endereço com um mês inválido
         return month_range(today.strftime("%Y-%m"), today)
+
+
+def default_day() -> dt.date:
+    """Data que os formulários sugerem: hoje, se cair no período escolhido; senão o
+    primeiro dia dele (quem está olhando out/2026 quase sempre lança em out/2026)."""
+    start, end = selected_period()
+    today = dt.date.today()
+    return today if start <= today <= end else start
 
 
 def selected_month() -> str:
@@ -531,6 +599,7 @@ def dashboard() -> None:
     start, end, account_id = period_filters("dash")
     with head.popover("Baixar relatório", icon=":material/download:"):
         export_section(start, end, account_id)
+    add_button(head)
     api = client()
     params = {"start_date": start, "end_date": end, "account_id": account_id}
     summary = call(api.get, "/reports/summary", **params)
@@ -719,7 +788,9 @@ def section_picker(key: str, sections: dict[str, str], default: str) -> str:
 
 
 def transactions_page(section: str = "lista") -> None:
-    st.header("Transações")
+    head = st.container(horizontal=True, vertical_alignment="bottom")
+    head.header("Transações")
+    add_button(head)
     chosen = section_picker("aba", TRANSACTION_SECTIONS, section)
     # só a seção escolhida roda: as outras não fazem chamadas à API
     {"lista": transactions_list, "importar": import_section, "regras": rules_section}[chosen]()
@@ -739,17 +810,29 @@ def budgets_manager() -> None:
         c["id"]: c["name"] for c in call(client().get, "/categories") if c["kind"] == "expense"
     }
     current = {b["category_id"]: b for b in call(client().get, "/budgets")}
-    if not expense:
-        st.caption("Crie uma categoria de despesa primeiro, em Configurações.")
-        return
     with st.form("budget-form", border=False):
-        category = st.selectbox(
-            "Categoria",
-            list(expense),
-            format_func=lambda c: expense[c] + (" (já tem meta)" if c in current else ""),
+        category = (
+            st.selectbox(
+                "Categoria",
+                list(expense),
+                format_func=lambda c: expense[c] + (" (já tem meta)" if c in current else ""),
+            )
+            if expense
+            else None
+        )
+        new_name = st.text_input(
+            "Ou crie uma categoria" if expense else "Categoria",
+            placeholder="Ex.: Pets",
+            key="budget-new-category",
         )
         limit = st.number_input("Limite por mês (R$)", min_value=1.0, value=500.0, step=50.0)
         if st.form_submit_button("Salvar meta", type="primary", width="stretch"):
+            if new_name.strip():
+                category = create_category(new_name, "expense")
+                expense[category] = new_name.strip()
+            if category is None:
+                st.error("Escolha ou crie uma categoria.")
+                return
             if category in current:
                 budget_id = current[category]["id"]
                 call(client().patch, f"/budgets/{budget_id}", {"monthly_limit": money(limit)})
@@ -801,9 +884,6 @@ def transactions_list() -> None:
     bar.caption(f"{result['total']} transações · página {min(page, pages)} de {pages}")
     if pages > 1:
         bar.number_input("Página", min_value=1, max_value=pages, step=1, key="tx-page", width=140)
-    if can_edit():
-        with bar.popover("Nova transação", icon=":material/add:"):
-            new_transaction_form()
     if not result["items"]:
         return
     names = categories()
@@ -875,28 +955,50 @@ def transactions_list() -> None:
 def new_transaction_form() -> None:
     """Lançamento à mão, para o que não veio no extrato (dinheiro, Pix de outra conta...)."""
     account_list = accounts()
-    if not account_list:
-        st.caption("Crie uma conta primeiro, em Configurações > Contas e categorias.")
-        return
     by_id = {a["id"]: a["name"] for a in account_list}
     names = categories()
     with st.form("tx-new", border=False):
-        account = st.selectbox("Conta", list(by_id), format_func=by_id.__getitem__)
+        if by_id:
+            account: int | None = st.selectbox("Conta", list(by_id), format_func=by_id.__getitem__)
+        else:  # primeira transação: a conta nasce junto
+            st.caption("Você ainda não tem conta. Diga de onde saiu o dinheiro:")
+            left, right = st.columns(2)
+            account = None
+            account_name = left.text_input("Nome da conta", placeholder="Ex.: Carteira")
+            account_type = right.selectbox(
+                "Tipo da conta", list(ACCOUNT_TYPE), format_func=ACCOUNT_TYPE.__getitem__
+            )
         kind = st.segmented_control(
             "Tipo", ["Despesa", "Receita"], default="Despesa", required=True
         )
         description = st.text_input("Descrição")
         amount = st.number_input("Valor (R$)", min_value=0.01, value=None, step=1.0)
-        day = st.date_input("Data", value=dt.date.today(), format="DD/MM/YYYY")
-        category = st.selectbox(
+        day = st.date_input("Data", value=default_day(), format="DD/MM/YYYY")
+        left, right = st.columns(2)
+        category = left.selectbox(
             "Categoria",
             [None, *names],
             format_func=lambda c: "Escolher pelas regras" if c is None else names[c],
+        )
+        new_category = right.text_input(
+            "Ou crie uma categoria", placeholder="Ex.: Pets", key="tx-new-category"
         )
         if st.form_submit_button("Salvar", type="primary", width="stretch"):
             if not description.strip() or not amount:
                 st.error("Preencha a descrição e o valor.")
                 return
+            if account is None:
+                if not account_name.strip():
+                    st.error("Dê um nome para a conta.")
+                    return
+                created = call(
+                    client().post, "/accounts", {"name": account_name.strip(), "type": account_type}
+                )
+                account = int(created["id"])
+            if new_category.strip():
+                category = create_category(
+                    new_category, "income" if kind == "Receita" else "expense"
+                )
             signed = amount if kind == "Receita" else -amount
             call(
                 client().post,
@@ -920,7 +1022,9 @@ def import_section() -> None:
     )
     account_list = accounts()
     if not account_list:
-        st.info("Crie uma conta primeiro, em **Configurações > Contas e categorias**.")
+        st.info("Crie a conta do extrato primeiro (o banco ou o cartão de onde ele veio).")
+        if can_edit():
+            account_form("import-account-new")
         return
     by_name = {a["name"]: a["id"] for a in account_list}
     uploaded = None
@@ -1074,15 +1178,22 @@ def rules_section() -> None:
 
 
 def rule_form(names: dict[int, str]) -> None:
-    if not names:
-        st.caption("Crie uma categoria primeiro, em Configurações.")
-        return
     with st.form("rule-new", border=False):
         pattern = st.text_input("Texto na descrição", placeholder="Ex.: uber")
         match_type = st.selectbox(
             "Como comparar", list(MATCH_LABEL.keys()), format_func=MATCH_LABEL.__getitem__
         )
-        category = st.selectbox("Categoria", list(names), format_func=names.__getitem__)
+        left, right = st.columns(2)
+        category = (
+            left.selectbox("Categoria", list(names), format_func=names.__getitem__)
+            if names
+            else None
+        )
+        new_name = right.text_input(
+            "Ou crie uma categoria" if names else "Categoria",
+            placeholder="Ex.: Pets",
+            key="rule-new-category",
+        )
         priority = st.number_input(
             "Prioridade",
             min_value=0,
@@ -1094,6 +1205,11 @@ def rule_form(names: dict[int, str]) -> None:
         if st.form_submit_button("Criar regra", type="primary", width="stretch"):
             if not pattern.strip():
                 st.error("Escreva o texto que a descrição deve ter.")
+                return
+            if new_name.strip():
+                category = create_category(new_name, "expense")
+            if category is None:
+                st.error("Escolha ou crie uma categoria.")
                 return
             call(
                 client().post,
@@ -1220,9 +1336,7 @@ def entries_frame(entries: list[dict[str, Any]], receivable: bool = False) -> pd
 def planning_page() -> None:
     head = st.container(horizontal=True, vertical_alignment="bottom")
     head.header("Planejamento")
-    if can_edit():  # quem só lê não tem onde lançar
-        with head.popover("Adicionar", icon=":material/add:", type="primary"):
-            add_section()
+    add_button(head, "conta")  # quem só lê não tem onde lançar
     st.caption(
         "Contas do mês, parcelas e valores a receber de outras pessoas, com valor previsto "
         "e valor real."
@@ -1376,17 +1490,6 @@ def balance_section(data: dict[str, Any], month: str) -> None:
             key="grafico-saldo",
             alt=f"Saldo mês a mês, de {frame['mes'].iloc[0]} a {frame['mes'].iloc[-1]}",
         )
-
-
-def add_section() -> None:
-    """Lançar à mão: despesa ou entrada do mês, ou um valor que alguém vai devolver."""
-    st.markdown("**Adicionar registro**")
-    entry_tab, receivable_tab = st.tabs(["Lançamento", "A receber"])
-    with entry_tab:
-        entry_form()
-    with receivable_tab:
-        receivable_form()
-    st.caption("Para trazer tudo de uma vez, use **Importar planilha** no fim da página.")
 
 
 def sheet_import_summary(result: dict[str, Any], workspace: str) -> list[str]:
@@ -1616,7 +1719,7 @@ def entry_form() -> None:
             format_func={"expense": "Despesa", "income": "Entrada"}.get,
         )
         status = c2.selectbox("Status", ["pending", "paid"], format_func=STATUS_TEXT.get)
-        due = c3.date_input("Data", value=dt.date.today(), format="DD/MM/YYYY")
+        due = c3.date_input("Data", value=default_day(), format="DD/MM/YYYY")
         description = st.text_input("Descrição", placeholder="Ex: Aluguel, Academia...")
         person = st.text_input("Pessoa (opcional)", placeholder="Ex: Eu, Ana...")
         c1, c2, c3, c4 = st.columns(4)
@@ -1648,7 +1751,7 @@ def entry_form() -> None:
 def receivable_form() -> None:
     with st.form("plan-new-receivable", clear_on_submit=True):
         c1, c2 = st.columns(2)
-        due = c1.date_input("Data", value=dt.date.today(), format="DD/MM/YYYY")
+        due = c1.date_input("Data", value=default_day(), format="DD/MM/YYYY")
         promised = c2.date_input("Data prevista (opcional)", value=None, format="DD/MM/YYYY")
         c1, c2 = st.columns(2)
         person = c1.text_input("Pessoa", placeholder="Ex: Bruno")
@@ -1729,18 +1832,7 @@ def registry_section() -> None:
     else:
         st.caption("Nenhuma conta ainda. Crie a primeira para importar extratos.")
     if can_edit():
-        with st.form("account-new", border=True):
-            st.markdown("**Nova conta**")
-            left, right = st.columns(2, vertical_alignment="bottom")
-            name = left.text_input("Nome", placeholder="Ex.: Nubank")
-            kind = right.selectbox("Tipo", list(ACCOUNT_TYPE), format_func=ACCOUNT_TYPE.__getitem__)
-            if st.form_submit_button("Criar conta", icon=":material/add:"):
-                if not name.strip():
-                    st.error("Dê um nome para a conta.")
-                else:
-                    call(client().post, "/accounts", {"name": name.strip(), "type": kind})
-                    st.toast(f"Conta {name.strip()} criada")
-                    st.rerun()
+        account_form()
         if account_list:
             with st.expander("Remover uma conta"):
                 names = {a["id"]: a["name"] for a in account_list}
