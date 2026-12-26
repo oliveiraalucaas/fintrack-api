@@ -366,6 +366,15 @@ def legal_links() -> str:
 
 
 def login_page() -> None:
+    # centralizada e estreita no computador; no celular a largura cai para a da tela
+    with (
+        st.container(horizontal=True, horizontal_alignment="center"),
+        st.container(width=560),
+    ):
+        login_body()
+
+
+def login_body() -> None:
     st.title("FinTrack")
     st.caption("Importe extratos, categorize gastos automaticamente e acompanhe suas metas.")
     if farewell := st.session_state.pop("farewell", None):

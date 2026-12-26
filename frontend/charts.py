@@ -117,29 +117,40 @@ def budget_bars(frame: pd.DataFrame, ok: str, warning: str, exceeded: str) -> Op
     # cor, texto e dica em cada barra: um visualMap por nível quebra o gráfico no ECharts do
     # Streamlit 1.69 ("reading 'stopAnimation'"); são poucas metas, então os dados vão na série
     rows = frame.reset_index(drop=True)
+    bar = {"type": "bar", "barMaxWidth": 16, "barGap": "-100%"}
     return {
-        "grid": {"left": 0, "right": 124, "top": 4, "bottom": 4, "containLabel": True},
+        "grid": {"left": 0, "right": 132, "top": 4, "bottom": 4, "containLabel": True},
         "xAxis": {"type": "value", "show": False, "min": 0, "max": top},
         "yAxis": {**_category_axis(), "data": list(rows["categoria"])},
         "tooltip": {"trigger": "item"},
         "series": [
             {
-                "type": "bar",
-                "barMaxWidth": 16,
-                "showBackground": True,
-                "backgroundStyle": {"color": TRACK},
-                "label": {"show": True, "position": "right", "lineHeight": 16},
+                **bar,
+                "z": 3,
                 "data": [
                     {
                         "name": row.categoria,
                         "value": float(row.uso),
                         "itemStyle": {"color": colors.get(int(row.nivel), exceeded)},
-                        "label": {"formatter": str(row.rotulo)},
                         "tooltip": {"formatter": f"{row.categoria}<br/>{row.detalhe}"},
                     }
                     for row in rows.itertuples()
                 ],
-            }
+            },
+            # o trilho (o limite) é uma série própria para o texto ficar depois do fim dele,
+            # sempre no mesmo lugar, em vez de em cima do trilho quando a barra é curta
+            {
+                **bar,
+                "z": 2,
+                "silent": True,
+                "tooltip": {"show": False},
+                "itemStyle": {"color": TRACK},
+                "label": {"show": True, "position": "right", "lineHeight": 16},
+                "data": [
+                    {"name": row.categoria, "value": top, "label": {"formatter": str(row.rotulo)}}
+                    for row in rows.itertuples()
+                ],
+            },
         ],
     }
 
