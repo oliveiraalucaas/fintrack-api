@@ -376,35 +376,36 @@ def login_page() -> None:
             "que recebeu o convite para aceitar. Se entrar com o Google, abra o link do "
             "convite de novo depois de entrar."
         )
-    left, right = st.columns(2, gap="large")
-    with left:
-        st.subheader("Entrar")
-        google_login_section()
-        with st.form("login"):
-            email = st.text_input("E-mail")
-            password = st.text_input("Senha", type="password")
-            if st.form_submit_button("Entrar", type="primary", width="stretch"):
-                login(email, password)
-        if st.button("Entrar com a conta demo", width="stretch"):
+    with st.container(border=True):
+        st.markdown("**Quer só conhecer?** Entre na conta demo, sem cadastro.")
+        if st.button(
+            "Entrar com a conta demo", type="primary", icon=":material/play_arrow:", width="stretch"
+        ):
             st.session_state["demo_tip"] = True
             login(DEMO_EMAIL, DEMO_PASSWORD)
         st.caption(
             "A conta demo tem 6 meses de dados fictícios, um workspace dividido com outra "
             "pessoa e é recriada a cada deploy."
         )
-    with right:
-        st.subheader("Criar conta")
-        with st.form("register"):
-            name = st.text_input("Nome")
-            new_email = st.text_input("E-mail ")
-            new_password = st.text_input("Senha (8+ caracteres, letras e números)", type="password")
-            if st.form_submit_button("Criar conta", width="stretch"):
-                try:
-                    FinTrackClient().register(new_email, name, new_password)
-                except ApiError as exc:
-                    st.error(exc.detail)
-                else:
-                    login(new_email, new_password)
+    sign_in, sign_up = st.tabs(["Entrar", "Criar conta"])
+    with sign_in:
+        google_login_section()
+        with st.form("login"):
+            email = st.text_input("E-mail")
+            password = st.text_input("Senha", type="password")
+            if st.form_submit_button("Entrar", width="stretch"):
+                login(email, password)
+    with sign_up, st.form("register"):
+        name = st.text_input("Nome")
+        new_email = st.text_input("E-mail ")
+        new_password = st.text_input("Senha (8+ caracteres, letras e números)", type="password")
+        if st.form_submit_button("Criar conta", width="stretch"):
+            try:
+                FinTrackClient().register(new_email, name, new_password)
+            except ApiError as exc:
+                st.error(exc.detail)
+            else:
+                login(new_email, new_password)
     st.caption(legal_links())
 
 
@@ -440,7 +441,33 @@ def period_filters(key: str) -> tuple[dt.date, dt.date, int | None]:
 # ------------------------------------------------------------------ páginas
 
 
+def first_steps() -> None:
+    """Para quem acabou de chegar: o que falta para o Painel ter números."""
+    if not can_edit() or is_demo():
+        return
+    api = client()
+    has_account = bool(accounts())
+    has_transactions = bool(has_account and call(api.get, "/transactions", limit=1)["total"])
+    has_budget = bool(call(api.get, "/budgets"))
+    if has_account and has_transactions and has_budget:
+        return
+    with st.card("Primeiros passos", icon=":material/checklist:"):
+        steps = [
+            (has_account, "Crie uma conta", "Configurações > Contas e categorias"),
+            (
+                has_transactions,
+                "Importe um extrato ou lance uma transação",
+                "Transações > Importar extrato",
+            ),
+            (has_budget, "Dê um limite por mês a uma categoria", "botão Metas, aqui embaixo"),
+        ]
+        for done, what, where in steps:
+            icon = ":material/check_circle:" if done else ":material/radio_button_unchecked:"
+            st.markdown(f"{icon} {'~~' + what + '~~' if done else f'**{what}**'} · {where}")
+
+
 def dashboard() -> None:
+    first_steps()
     head = st.container(horizontal=True, vertical_alignment="bottom")
     head.header("Painel")
     start, end, account_id = period_filters("dash")
@@ -791,7 +818,7 @@ def new_transaction_form() -> None:
     """Lançamento à mão, para o que não veio no extrato (dinheiro, Pix de outra conta...)."""
     account_list = accounts()
     if not account_list:
-        st.caption("Crie uma conta primeiro, em Configurações.")
+        st.caption("Crie uma conta primeiro, em Configurações > Contas e categorias.")
         return
     by_id = {a["id"]: a["name"] for a in account_list}
     names = categories()
@@ -1596,7 +1623,19 @@ def receivable_form() -> None:
 # ------------------------------------------------------------------ membros
 
 
-SETTINGS_SECTIONS = {"membros": "Membros", "conta": "Minha conta"}
+SETTINGS_SECTIONS = {
+    "membros": "Membros",
+    "cadastros": "Contas e categorias",
+    "conta": "Minha conta",
+}
+ACCOUNT_TYPE = {
+    "checking": "conta corrente",
+    "savings": "poupança",
+    "credit_card": "cartão de crédito",
+    "cash": "dinheiro",
+    "investment": "investimento",
+}
+KIND_LABEL = {"expense": "despesa", "income": "receita"}
 
 
 def settings_page(section: str = "membros") -> None:
@@ -1604,8 +1643,97 @@ def settings_page(section: str = "membros") -> None:
     chosen = section_picker("secao", SETTINGS_SECTIONS, section)
     if chosen == "conta":
         account_section(st.session_state.get("user", {}))
+    elif chosen == "cadastros":
+        registry_section()
     else:
         members_section()
+
+
+def registry_page() -> None:
+    settings_page("cadastros")
+
+
+def registry_section() -> None:
+    """Contas (onde o dinheiro está) e categorias (para onde ele vai) do workspace."""
+    st.subheader("Contas")
+    account_list = accounts()
+    if account_list:
+        table(
+            pd.DataFrame(
+                {
+                    "Conta": [a["name"] for a in account_list],
+                    "Tipo": [ACCOUNT_TYPE.get(a["type"], a["type"]) for a in account_list],
+                    "Saldo": [brl(a["balance"]) for a in account_list],
+                }
+            ),
+            wide="Conta",
+            alt="Contas do workspace com tipo e saldo",
+        )
+    else:
+        st.caption("Nenhuma conta ainda. Crie a primeira para importar extratos.")
+    if can_edit():
+        with st.form("account-new", border=True):
+            st.markdown("**Nova conta**")
+            left, right = st.columns(2, vertical_alignment="bottom")
+            name = left.text_input("Nome", placeholder="Ex.: Nubank")
+            kind = right.selectbox("Tipo", list(ACCOUNT_TYPE), format_func=ACCOUNT_TYPE.__getitem__)
+            if st.form_submit_button("Criar conta", icon=":material/add:"):
+                if not name.strip():
+                    st.error("Dê um nome para a conta.")
+                else:
+                    call(client().post, "/accounts", {"name": name.strip(), "type": kind})
+                    st.toast(f"Conta {name.strip()} criada")
+                    st.rerun()
+        if account_list:
+            with st.expander("Remover uma conta"):
+                names = {a["id"]: a["name"] for a in account_list}
+                target = st.selectbox("Conta", list(names), format_func=names.__getitem__)
+                st.caption("Remover a conta apaga as transações dela.")
+                sure = st.checkbox("Confirmo", key="account-delete-sure")
+                if st.button("Remover conta", icon=":material/delete:", disabled=not sure):
+                    call(client().delete, f"/accounts/{target}")
+                    st.toast("Conta removida")
+                    st.rerun()
+
+    st.subheader("Categorias")
+    found = call(client().get, "/categories")
+    if found:
+        table(
+            pd.DataFrame(
+                {
+                    "Categoria": [c["name"] for c in found],
+                    "Tipo": [KIND_LABEL.get(c["kind"], c["kind"]) for c in found],
+                }
+            ),
+            wide="Categoria",
+            alt="Categorias de despesa e de receita",
+        )
+    if can_edit():
+        with st.form("category-new", border=True):
+            st.markdown("**Nova categoria**")
+            left, right = st.columns(2, vertical_alignment="bottom")
+            name = left.text_input("Nome", placeholder="Ex.: Pets", key="category-name")
+            kind = right.selectbox(
+                "Tipo", list(KIND_LABEL), format_func=KIND_LABEL.__getitem__, key="category-kind"
+            )
+            if st.form_submit_button("Criar categoria", icon=":material/add:"):
+                if not name.strip():
+                    st.error("Dê um nome para a categoria.")
+                else:
+                    call(client().post, "/categories", {"name": name.strip(), "kind": kind})
+                    st.toast(f"Categoria {name.strip()} criada")
+                    st.rerun()
+        if found:
+            with st.expander("Remover uma categoria"):
+                names = {c["id"]: c["name"] for c in found}
+                target = st.selectbox(
+                    "Categoria", list(names), format_func=names.__getitem__, key="category-del"
+                )
+                st.caption("As transações dela ficam sem categoria.")
+                if st.button("Remover categoria", icon=":material/delete:"):
+                    call(client().delete, f"/categories/{target}")
+                    st.toast("Categoria removida")
+                    st.rerun()
 
 
 def members_page() -> None:
@@ -1847,6 +1975,7 @@ HIDDEN_PAGES = {
     "Exportar": (export_page, "exportar", ":material/download:"),
     "Membros": (members_page, "membros", ":material/group:"),
     "Minha conta": (my_account_page, "minha-conta", ":material/person:"),
+    "Contas e categorias": (registry_page, "cadastros", ":material/category:"),
 }
 # só no menu de quem administra o sistema (a API confere de novo a cada pedido)
 ADMIN_PAGES = {"Admin": (admin_page, "admin", ":material/admin_panel_settings:")}
