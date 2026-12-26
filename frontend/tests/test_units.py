@@ -107,3 +107,39 @@ def test_balance_line_pieces_are_closed() -> None:
     pieces = charts.balance_line(frame, "#0a0", "#d00")["visualMap"]["pieces"]
     assert {"lt": 0, "color": "#d00"} in pieces
     assert any("gte" in p and "lte" in p for p in pieces)
+
+
+def test_month_options_cover_two_years_back_and_one_ahead() -> None:
+    import datetime as dt
+
+    from formatting import month_options
+
+    months = month_options(dt.date(2026, 12, 26))
+    assert months[0] == "2025-01" and months[-1] == "2027-12"
+    assert "2026-12" in months and months == sorted(months)
+
+
+@pytest.mark.parametrize(
+    ("month", "expected"),
+    [
+        ("2026-02", ("2026-02-01", "2026-02-28")),
+        ("2026-12", ("2026-12-01", "2026-12-26")),  # mês corrente: até hoje
+        ("2027-01", ("2027-01-01", "2027-01-31")),
+    ],
+)
+def test_month_range(month: str, expected: tuple[str, str]) -> None:
+    import datetime as dt
+
+    from formatting import month_range
+
+    first, last = month_range(month, dt.date(2026, 12, 26))
+    assert (str(first), str(last)) == expected
+
+
+def test_period_text() -> None:
+    import datetime as dt
+
+    from formatting import period_text
+
+    assert period_text(dt.date(2026, 12, 1), dt.date(2026, 12, 26)) == "01/12 a 26/12/2026"
+    assert period_text(dt.date(2025, 12, 1), dt.date(2026, 1, 5)) == "01/12/2025 a 05/01/2026"
