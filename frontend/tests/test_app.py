@@ -13,6 +13,7 @@ from tests.conftest import APP, FakeApi, echarts, open_add
 
 # título do menu -> caminho na URL (o mesmo de PAGES em app.py)
 PAGE_PATHS = {
+    "Hoje": "hoje",
     "Painel": "painel",
     "Planejamento": "planejamento",
     "Transações": "transacoes",
@@ -75,7 +76,7 @@ def test_new_app_with_stale_client_in_memory(
 ) -> None:
     """Um deploy no Streamlit Cloud troca os arquivos sem reiniciar o processo: o
     api_client antigo que ficou em memória não pode quebrar o app novo."""
-    run(logged_in(AppTest.from_file(APP)))
+    open_page(run(logged_in(AppTest.from_file(APP))), "Painel")
 
     assert ("GET", "/accounts") in [(method, path) for method, path, _ in fake_api.calls]
 
@@ -102,7 +103,8 @@ def test_login_page_and_demo_login(fake_api: FakeApi) -> None:
     assert app.session_state["token"] == "token-falso"
     login_call = next(c for c in fake_api.calls if c[1] == "/auth/login")
     assert login_call[2]["data"] == {"username": "demo@fintrack.dev", "password": "demo1234"}
-    assert [m.value for m in app.metric] == ["R$ 7.233", "R$ 2.496", "R$ 4.737", "65,5%"]
+    assert app.header[0].value == "Hoje"  # a página inicial
+    assert [m.value for m in app.metric] == ["R$ 7.233", "R$ 2.496", "R$ 5.333"]
 
 
 def test_wrong_password_shows_error(fake_api: FakeApi) -> None:
@@ -132,7 +134,7 @@ def test_every_page_renders(
 def test_dashboard_shows_budget_status(
     fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
 ) -> None:
-    app = run(logged_in(AppTest.from_file(APP)))
+    app = open_page(run(logged_in(AppTest.from_file(APP))), "Painel")
 
     [(spec, _frame, alt)] = [c for c in echarts(app) if "Uso das metas" in c[2]]
     [mercado] = [d for d in spec["series"][0]["data"] if d["name"] == "Mercado"]
@@ -158,7 +160,7 @@ def test_accepting_suggestion_creates_rule_and_recategorizes(
 
 
 def test_expired_token_logs_out(fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]) -> None:
-    fake_api.routes[("GET", "/accounts")] = httpx.Response(401, json={"detail": "expirado"})
+    fake_api.routes[("GET", "/planning/summary")] = httpx.Response(401, json={"detail": "expirado"})
     app = logged_in(AppTest.from_file(APP))
 
     app.run(timeout=30)
@@ -198,7 +200,7 @@ def test_metric_cards_are_in_a_responsive_grid(
     fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
 ) -> None:
     """Os cards ficam num st.grid com largura mínima: no celular caem em pares, sem CSS."""
-    app = run(logged_in(AppTest.from_file(APP)))
+    app = open_page(run(logged_in(AppTest.from_file(APP))), "Painel")
 
     assert not [m for m in app.markdown if "<style" in m.value]
     assert [m.label for m in app.metric] == ["Receitas", "Despesas", "Saldo", "Taxa de poupança"]
@@ -265,7 +267,7 @@ def test_demo_account_has_no_delete_button(
 def test_dashboard_compares_with_the_previous_period(
     fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
 ) -> None:
-    app = run(logged_in(AppTest.from_file(APP)))
+    app = open_page(run(logged_in(AppTest.from_file(APP))), "Painel")
 
     summaries = [c for c in fake_api.calls if c[1] == "/reports/summary"]
     now, before = summaries[-2][2]["params"], summaries[-1][2]["params"]
@@ -282,7 +284,7 @@ def test_budget_can_be_created_from_the_dashboard(
 ) -> None:
     fake_api.routes[("GET", "/budgets")] = []
     fake_api.routes[("POST", "/budgets")] = {"id": 8, "category_id": 1, "monthly_limit": "300.00"}
-    app = run(logged_in(AppTest.from_file(APP)))
+    app = open_page(run(logged_in(AppTest.from_file(APP))), "Painel")
 
     next(n for n in app.number_input if n.label == "Limite por mês (R$)").set_value(300.0)
     run(next(b for b in app.button if b.label == "Salvar meta").click())
@@ -423,7 +425,7 @@ def month_picker(app: AppTest) -> Any:
 def test_sidebar_month_drives_the_dashboard(
     fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
 ) -> None:
-    app = run(logged_in(AppTest.from_file(APP)))
+    app = open_page(run(logged_in(AppTest.from_file(APP))), "Painel")
     assert month_picker(app).value == dt.date.today().strftime("%Y-%m")
 
     fake_api.calls.clear()
@@ -454,7 +456,7 @@ def test_sidebar_month_is_kept_across_pages(
 def test_custom_period_asks_for_the_dates(
     fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
 ) -> None:
-    app = run(logged_in(AppTest.from_file(APP)))
+    app = open_page(run(logged_in(AppTest.from_file(APP))), "Painel")
     app = run(month_picker(app).set_value("personalizado"))
 
     [period] = [d for d in app.sidebar.date_input if d.label == "Período"]
@@ -520,7 +522,7 @@ def test_budget_can_create_its_category(
 ) -> None:
     fake_api.routes[("POST", "/categories")] = {"id": 9, "name": "Pets", "kind": "expense"}
     fake_api.routes[("POST", "/budgets")] = {"id": 8, "category_id": 9, "monthly_limit": "200.00"}
-    app = run(logged_in(AppTest.from_file(APP)))
+    app = open_page(run(logged_in(AppTest.from_file(APP))), "Painel")
 
     next(t for t in app.text_input if t.key == "budget-new-category").set_value("Pets")
     run(next(b for b in app.button if b.label == "Salvar meta").click())
@@ -581,7 +583,7 @@ def test_import_shows_only_its_uncategorized_rows(
     [editor] = [e for e in app.dataframe if "import-editor" in str(e.proto)]
     assert list(editor.value["Descrição"]) == ["LOJA 1", "LOJA 2"]
     assert any("Regras sugeridas" in m.value for m in app.markdown)
-    asked = next(c for c in fake_api.calls if c[1] == "/transactions")[2]["params"]
+    asked = [c for c in fake_api.calls if c[1] == "/transactions"][-1][2]["params"]
     assert asked["uncategorized"] is True and asked["account_id"] == 1
 
 
@@ -610,7 +612,7 @@ def test_import_result_closes_with_done(
 def test_dashboard_card_opens_the_filtered_transactions(
     fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
 ) -> None:
-    app = run(logged_in(AppTest.from_file(APP)))
+    app = open_page(run(logged_in(AppTest.from_file(APP))), "Painel")
 
     app = run(next(b for b in app.button if b.label == "Ver despesas").click())
 
@@ -629,3 +631,64 @@ def test_transactions_can_be_filtered_by_category(
 
     listed = [c for c in fake_api.calls if c[1] == "/transactions"][-1][2]["params"]
     assert listed["category_id"] == 1
+
+
+def bill(entry_id: int, days: int, status: str = "pending") -> dict[str, Any]:
+    return {
+        "id": entry_id,
+        "kind": "expense",
+        "status": status,
+        "description": f"Conta {entry_id}",
+        "due_date": str(dt.date.today() + dt.timedelta(days=days)),
+        "expected_amount": "100.00",
+        "actual_amount": None,
+        "person": None,
+        "installment_label": None,
+    }
+
+
+def today_with_bills(fake_api: FakeApi, *bills: dict[str, Any]) -> None:
+    summary = dict(fake_api.routes[("GET", "/planning/summary")])
+    summary["expenses"] = list(bills)
+    fake_api.routes[("GET", "/planning/summary")] = summary
+
+
+def test_today_lists_late_and_upcoming_bills(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    # atrasada, daqui a 3 dias, já paga e longe demais: só as duas primeiras aparecem
+    today_with_bills(fake_api, bill(1, -2), bill(2, 3), bill(3, 1, "paid"), bill(4, 20))
+    app = run(logged_in(AppTest.from_file(APP)))
+
+    text = " ".join(m.value for m in app.markdown)
+    assert "**Conta 1**" in text and "Atrasada desde" in text
+    assert "**Conta 2**" in text and "Vence em 3 dias" in text
+    assert "Conta 3" not in text and "Conta 4" not in text
+    assert len([b for b in app.button if b.label == "Paguei"]) == 2
+
+
+def test_today_marks_a_bill_as_paid(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    today_with_bills(fake_api, bill(1, 0))
+    fake_api.routes[("PATCH", "/planning/entries/1")] = bill(1, 0, "paid")
+    app = run(logged_in(AppTest.from_file(APP)))
+
+    run(next(b for b in app.button if b.label == "Paguei").click())
+
+    patch = next(c for c in fake_api.calls if c[:2] == ("PATCH", "/planning/entries/1"))
+    assert patch[2]["json"] == {"status": "paid"}
+
+
+def test_today_sends_to_the_uncategorized_transactions(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    listed = dict(fake_api.routes[("GET", "/transactions")])
+    fake_api.routes[("GET", "/transactions")] = {**listed, "total": 4}
+    app = run(logged_in(AppTest.from_file(APP)))
+    assert any("4 transações" in m.value for m in app.markdown)
+
+    app = run(next(b for b in app.button if b.label == "Categorizar").click())
+
+    assert app.header[0].value == "Transações"
+    assert next(c for c in app.checkbox if c.label == "Só sem categoria").value is True

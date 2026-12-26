@@ -39,8 +39,11 @@ reload_if_changed(formatting)
 
 from api_client import ApiError, FinTrackClient, api_url  # noqa: E402
 from formatting import (  # noqa: E402
+    WEEKDAYS,
+    bills_due,
     brl,
     brl_whole,
+    due_text,
     month_before,
     month_options,
     month_range,
@@ -567,16 +570,16 @@ def period_filters(key: str) -> tuple[dt.date, dt.date, int | None]:
 # ------------------------------------------------------------------ páginas
 
 
-def first_steps() -> None:
-    """Para quem acabou de chegar: o que falta para o Painel ter números."""
+def first_steps() -> bool:
+    """Para quem acabou de chegar: o que falta para o app ter números. Devolve se mostrou."""
     if not can_edit() or is_demo():
-        return
+        return False
     api = client()
     has_account = bool(accounts())
     has_transactions = bool(has_account and call(api.get, "/transactions", limit=1)["total"])
     has_budget = bool(call(api.get, "/budgets"))
     if has_account and has_transactions and has_budget:
-        return
+        return False
     with st.card("Primeiros passos", icon=":material/checklist:"):
         steps = [
             (has_account, "Crie uma conta", "Configurações > Contas e categorias"),
@@ -585,11 +588,145 @@ def first_steps() -> None:
                 "Importe um extrato ou lance uma transação",
                 "Transações > Importar extrato",
             ),
-            (has_budget, "Dê um limite por mês a uma categoria", "botão Metas, aqui embaixo"),
+            (has_budget, "Dê um limite por mês a uma categoria", "Painel > botão Metas"),
         ]
         for done, what, where in steps:
             icon = ":material/check_circle:" if done else ":material/radio_button_unchecked:"
             st.markdown(f"{icon} {'~~' + what + '~~' if done else f'**{what}**'} · {where}")
+    return True
+
+
+# ------------------------------------------------------------------ hoje
+
+
+def today_page() -> None:
+    """O que pede atenção agora, com a ação ao lado de cada item. Sempre o mês atual: é a
+    tela de abrir o app, não a de analisar um mês."""
+    head = st.container(horizontal=True, vertical_alignment="bottom")
+    head.header("Hoje")
+    add_button(head)
+    today = dt.date.today()
+    st.caption(
+        f"{WEEKDAYS[today.weekday()].capitalize()}, {today:%d/%m/%Y} · o que pede atenção "
+        "agora, sempre no mês atual"
+    )
+    first_steps()
+    api = client()
+    month = today.strftime("%Y-%m")
+    plan = call(api.get, "/planning/summary", month=month)
+    entries = list(plan["expenses"])
+    if (today + dt.timedelta(days=7)).month != today.month:  # a semana passa do fim do mês
+        upcoming = (today.replace(day=28) + dt.timedelta(days=4)).strftime("%Y-%m")
+        entries += call(api.get, "/planning/summary", month=upcoming)["expenses"]
+    entries = list({e["id"]: e for e in entries}.values())  # cada conta uma vez só
+
+    left, right = st.columns(2, gap="medium")
+    with left:
+        bills_card(bills_due(entries, today), today)
+    with right:
+        uncategorized_card(today)
+    left, right = st.columns(2, gap="medium")
+    with left:
+        budgets_card(month)
+    with right:
+        month_card(today, plan)
+
+
+def bills_card(due: list[dict[str, Any]], today: dt.date) -> None:
+    with st.card("Contas a pagar", icon=":material/event_upcoming:"):
+        if not due:
+            st.caption("Nenhuma conta atrasada nem vencendo nos próximos 7 dias.")
+            return
+        for entry in due[:6]:
+            when = due_text(dt.date.fromisoformat(entry["due_date"]), today)
+            late = when.startswith("Atrasada")
+            amount = brl(entry["actual_amount"] or entry["expected_amount"])
+            row = st.container(horizontal=True, vertical_alignment="center")
+            row.markdown(
+                f"**{entry['description']}** · {amount}"
+                f"  \n{':red[' + when + ']' if late else when}",
+                width="stretch",
+            )
+            if can_edit() and row.button(
+                "Paguei", icon=":material/check:", key=f"pay-{entry['id']}"
+            ):
+                call(client().patch, f"/planning/entries/{entry['id']}", {"status": "paid"})
+                st.toast(f"{entry['description']} marcada como paga")
+                st.rerun()
+        if len(due) > 6:
+            st.caption(f"E mais {len(due) - 6} no Planejamento.")
+        if st.button("Abrir o Planejamento", icon=":material/event_note:", type="tertiary"):
+            st.switch_page(st.session_state["nav_pages"]["planejamento"])
+
+
+def uncategorized_card(today: dt.date) -> None:
+    with st.card("Sem categoria", icon=":material/label_off:"):
+        total = int(
+            call(
+                client().get,
+                "/transactions",
+                uncategorized=True,
+                start_date=today.replace(day=1),
+                end_date=today,
+                limit=1,
+            )["total"]
+        )
+        if not total:
+            st.caption("Tudo categorizado neste mês.")
+            return
+        st.markdown(
+            f"**{total} transaç{'ão' if total == 1 else 'ões'}** deste mês sem categoria: elas "
+            "ficam de fora das metas e do gráfico por categoria."
+        )
+        if st.button("Categorizar", icon=":material/label:", type="primary", key="today-cat"):
+            open_transactions(uncategorized=True)
+
+
+def budgets_card(month: str) -> None:
+    with st.card("Metas", icon=":material/flag:"):
+        budgets = call(client().get, "/budgets/status", month=month)["budgets"]
+        alert = [b for b in budgets if b["status"] in ("warning", "exceeded")]
+        if not budgets:
+            st.caption("Nenhuma meta ainda. Crie no Painel, no botão Metas.")
+            return
+        if not alert:
+            st.caption(f"As {len(budgets)} metas estão dentro do limite.")
+            return
+        for budget in sorted(alert, key=lambda b: -float(b["percentage_used"])):
+            row = st.container(horizontal=True, vertical_alignment="center")
+            status = STATUS_LABEL[budget["status"]]
+            color = "red" if budget["status"] == "exceeded" else "orange"
+            row.markdown(
+                f"**{budget['category_name']}** · :{color}[{status}]  \n"
+                f"{brl_whole(budget['spent'])} de {brl_whole(budget['monthly_limit'])} "
+                f"({round(float(budget['percentage_used']))}%)",
+                width="stretch",
+            )
+            if row.button("Ver", icon=":material/list:", key=f"budget-see-{budget['category_id']}"):
+                open_transactions(budget["category_id"])
+
+
+def month_card(today: dt.date, plan: dict[str, Any]) -> None:
+    with st.card("Resumo do mês", icon=":material/insights:"):
+        summary = call(
+            client().get,
+            "/reports/summary",
+            start_date=today.replace(day=1),
+            end_date=today,
+        )
+        metric_grid(
+            "today",
+            [
+                ("Entrou", brl_whole(summary["income"]), "Receitas das transações até hoje"),
+                ("Saiu", brl_whole(summary["expenses"]), "Despesas das transações até hoje"),
+                (
+                    "Sobra prevista",
+                    brl_whole(plan["forecast_surplus"]),
+                    "Pelo Planejamento: renda total menos todas as contas do mês",
+                ),
+            ],
+            per_row=3,
+        )
 
 
 def open_transactions(
@@ -609,7 +746,6 @@ def open_transactions(
 
 
 def dashboard() -> None:
-    first_steps()
     head = st.container(horizontal=True, vertical_alignment="bottom")
     head.header("Painel")
     start, end, account_id = period_filters("dash")
@@ -2279,6 +2415,7 @@ def admin_page() -> None:
 
 # título -> (página, caminho na URL, ícone)
 PAGES = {
+    "Hoje": (today_page, "hoje", ":material/today:"),
     "Painel": (dashboard, "painel", ":material/dashboard:"),
     "Planejamento": (planning_page, "planejamento", ":material/event_note:"),
     "Transações": (transactions_page, "transacoes", ":material/receipt_long:"),

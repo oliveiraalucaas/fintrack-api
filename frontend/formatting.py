@@ -64,3 +64,32 @@ def status_changes(before: list[list[str] | None], after: list[list[str] | None]
         if added:
             changes[row] = added[-1]
     return changes
+
+
+WEEKDAYS = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]
+
+
+def due_text(due: dt.date, today: dt.date) -> str:
+    """'Atrasada desde 05/12', 'Vence hoje', 'Vence amanhã' ou 'Vence em 3 dias (29/12)'."""
+    days = (due - today).days
+    if days < 0:
+        return f"Atrasada desde {due:%d/%m}"
+    if days == 0:
+        return "Vence hoje"
+    if days == 1:
+        return "Vence amanhã"
+    return f"Vence em {days} dias ({due:%d/%m})"
+
+
+def bills_due(
+    entries: list[dict[str, object]], today: dt.date, days: int = 7
+) -> list[dict[str, object]]:
+    """Contas pendentes atrasadas ou que vencem nos próximos `days` dias, da mais urgente
+    para a menos (as atrasadas primeiro)."""
+    limit = today + dt.timedelta(days=days)
+    due = [
+        e
+        for e in entries
+        if e.get("status") == "pending" and dt.date.fromisoformat(str(e["due_date"])) <= limit
+    ]
+    return sorted(due, key=lambda e: str(e["due_date"]))

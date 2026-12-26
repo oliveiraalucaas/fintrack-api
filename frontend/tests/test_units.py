@@ -160,3 +160,36 @@ def test_selected_index_reads_the_clicked_bar() -> None:
     assert charts.selected_index({"selection": {"selected": []}}) is None
     event = {"selection": {"selected": [{"series_index": 0, "data_indices": [2]}]}}
     assert charts.selected_index(event) == 2
+
+
+@pytest.mark.parametrize(
+    ("days", "expected"),
+    [
+        (-3, "Atrasada desde 23/12"),
+        (0, "Vence hoje"),
+        (1, "Vence amanhã"),
+        (4, "Vence em 4 dias (30/12)"),
+    ],
+)
+def test_due_text(days: int, expected: str) -> None:
+    import datetime as dt
+
+    from formatting import due_text
+
+    today = dt.date(2026, 12, 26)
+    assert due_text(today + dt.timedelta(days=days), today) == expected
+
+
+def test_bills_due_keeps_pending_within_the_week_most_urgent_first() -> None:
+    import datetime as dt
+
+    from formatting import bills_due
+
+    entries: list[dict[str, object]] = [
+        {"id": 1, "status": "pending", "due_date": "2026-12-30"},
+        {"id": 2, "status": "pending", "due_date": "2026-12-20"},  # atrasada
+        {"id": 3, "status": "paid", "due_date": "2026-12-27"},
+        {"id": 4, "status": "pending", "due_date": "2027-01-10"},  # longe demais
+    ]
+    due = bills_due(entries, dt.date(2026, 12, 26))
+    assert [e["id"] for e in due] == [2, 1]
