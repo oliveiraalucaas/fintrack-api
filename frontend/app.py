@@ -905,13 +905,29 @@ def transactions_list() -> None:
         table(shown)
         return
     ids = list(frame["id"])
-    # a categoria se troca na própria tabela; o resto fica só para leitura
+    category_table(shown, ids, names, "tx")
+    with st.expander("Excluir uma transação"):
+        labels = {
+            i: f"{shown['Data'].iloc[n]} · {shown['Descrição'].iloc[n]} · {shown['Valor'].iloc[n]}"
+            for n, i in enumerate(ids)
+        }
+        target = st.selectbox("Transação", ids, format_func=labels.__getitem__, key="tx-delete")
+        sure = st.checkbox("Confirmo a exclusão", key="tx-delete-sure")
+        if st.button("Excluir", icon=":material/delete:", disabled=not sure):
+            call(client().delete, f"/transactions/{target}")
+            st.toast("Transação excluída")
+            st.rerun()
+
+
+def category_table(shown: pd.DataFrame, ids: list[Any], names: dict[int, str], prefix: str) -> None:
+    """Tabela em que só a Categoria se edita, com um botão para salvar as trocas de uma vez.
+    A chave muda com as linhas: outra página ou outro filtro começa sem edições pendentes."""
     edited = st.data_editor(
         shown,
         hide_index=True,
         width="stretch",
         disabled=[c for c in shown.columns if c != "Categoria"],
-        key="tx-editor-" + hashlib.sha256(str(ids).encode()).hexdigest()[:12],
+        key=f"{prefix}-editor-" + hashlib.sha256(str(ids).encode()).hexdigest()[:12],
         column_config={
             "Descrição": MEDIUM,
             "Valor": MONEY,
@@ -928,7 +944,10 @@ def transactions_list() -> None:
         i for i in range(len(shown)) if edited["Categoria"].iloc[i] != shown["Categoria"].iloc[i]
     ]
     if changed and st.button(
-        f"Salvar {len(changed)} categoria(s)", type="primary", icon=":material/save:"
+        f"Salvar {len(changed)} categoria(s)",
+        type="primary",
+        icon=":material/save:",
+        key=f"{prefix}-save",
     ):
         by_name = {name: category_id for category_id, name in names.items()}
         for i in changed:
@@ -939,17 +958,6 @@ def transactions_list() -> None:
             )
         st.toast(f"{len(changed)} categoria(s) salva(s)")
         st.rerun()
-    with st.expander("Excluir uma transação"):
-        labels = {
-            i: f"{shown['Data'].iloc[n]} · {shown['Descrição'].iloc[n]} · {shown['Valor'].iloc[n]}"
-            for n, i in enumerate(ids)
-        }
-        target = st.selectbox("Transação", ids, format_func=labels.__getitem__, key="tx-delete")
-        sure = st.checkbox("Confirmo a exclusão", key="tx-delete-sure")
-        if st.button("Excluir", icon=":material/delete:", disabled=not sure):
-            call(client().delete, f"/transactions/{target}")
-            st.toast("Transação excluída")
-            st.rerun()
 
 
 def new_transaction_form() -> None:
@@ -1035,25 +1043,14 @@ def import_section() -> None:
         result = call(
             client().upload_statement, by_name[account], uploaded.name, uploaded.getvalue()
         )
-        metric_grid(
-            "import",
-            [
-                ("Importadas", str(result["imported_count"]), None),
-                ("Já existiam", str(result["duplicate_count"]), None),
-                ("Com erro", str(result["error_count"]), None),
-            ],
-            per_row=3,
-        )
-        if result["errors"]:
-            st.dataframe(
-                pd.DataFrame(
-                    {
-                        "Linha": [e["line"] for e in result["errors"]],
-                        "Problema": [e["message"] for e in result["errors"]],
-                    }
-                ),
-                hide_index=True,
-            )
+        # guardado: categorizar as linhas faz a página rodar de novo, e o resultado continua
+        st.session_state["last_import"] = {
+            **result,
+            "workspace_id": st.session_state.get("workspace_id"),
+        }
+    last = st.session_state.get("last_import")
+    if last and last.get("workspace_id") == st.session_state.get("workspace_id") and can_edit():
+        import_followup(last)
 
     st.subheader("Histórico")
     history = call(client().get, "/imports")
@@ -1087,6 +1084,118 @@ def import_section() -> None:
             st.success(f"{deleted['deleted_transactions']} transações apagadas.")
 
 
+def import_uncategorized(import_id: int, account_id: int) -> list[dict[str, Any]]:
+    """As transações desta importação que nenhuma regra categorizou (a API não filtra por
+    importação, então filtra aqui, de 200 em 200)."""
+    found: list[dict[str, Any]] = []
+    offset = 0
+    while offset < 1000:
+        page = call(
+            client().get,
+            "/transactions",
+            account_id=account_id,
+            uncategorized=True,
+            limit=200,
+            offset=offset,
+        )
+        found += [t for t in page["items"] if t.get("import_id") == import_id]
+        offset += 200
+        if offset >= int(page["total"]):
+            break
+    return found
+
+
+def import_followup(result: dict[str, Any]) -> None:
+    """O que fazer logo depois de importar: categorizar o que faltou e criar regras para os
+    próximos extratos, sem sair desta tela."""
+    with st.container(border=True):
+        head = st.container(horizontal=True, vertical_alignment="center")
+        head.markdown(f"**Extrato importado:** {result['filename']}")
+        if head.button("Concluir", icon=":material/check:", key="import-done"):
+            st.session_state.pop("last_import", None)
+            st.rerun()
+        metric_grid(
+            "import",
+            [
+                ("Importadas", str(result["imported_count"]), None),
+                ("Já existiam", str(result["duplicate_count"]), None),
+                ("Com erro", str(result["error_count"]), None),
+            ],
+            per_row=3,
+        )
+        if result["errors"]:
+            st.dataframe(
+                pd.DataFrame(
+                    {
+                        "Linha": [e["line"] for e in result["errors"]],
+                        "Problema": [e["message"] for e in result["errors"]],
+                    }
+                ),
+                hide_index=True,
+                alt="Linhas do arquivo que não puderam ser lidas",
+            )
+        if not result["imported_count"]:
+            st.caption("Nada novo neste arquivo: tudo já estava importado.")
+            return
+        pending = import_uncategorized(result["id"], result["account_id"])
+        if not pending:
+            st.success(
+                "Tudo categorizado pelas regras. Os números já estão no Painel.",
+                icon=":material/task_alt:",
+            )
+        else:
+            names = categories()
+            st.markdown(
+                f"**Faltam {len(pending)} sem categoria.** Escolha na coluna Categoria e salve. "
+                "Quando o mesmo estabelecimento se repete, aparece uma sugestão de regra aqui "
+                "embaixo."
+            )
+            shown = pd.DataFrame(
+                {
+                    "Descrição": [t["description"] for t in pending],
+                    "Valor": [brl(t["amount"]) for t in pending],
+                    "Data": [dt.date.fromisoformat(t["date"]).strftime("%d/%m") for t in pending],
+                    "Categoria": ["Sem categoria"] * len(pending),
+                }
+            )
+            category_table(shown, [t["id"] for t in pending], names, "import")
+            with st.popover("Criar uma regra", icon=":material/rule:"):
+                rule_form(names)
+        suggestions_block("import", quiet=True)
+
+
+def suggestions_block(prefix: str, quiet: bool = False) -> None:
+    """Regras sugeridas a partir das categorizações à mão; `quiet` some quando não há."""
+    suggestions = call(client().get, "/rules/suggestions")
+    if not suggestions:
+        if not quiet:
+            st.caption(
+                "Sem sugestões por enquanto. Elas aparecem quando você categoriza à mão o "
+                "mesmo estabelecimento 2 ou mais vezes."
+            )
+        return
+    if quiet:
+        st.markdown("**Regras sugeridas** · valem para os próximos extratos")
+    for index, suggestion in enumerate(suggestions):
+        with st.container(border=True):
+            st.markdown(
+                f"**{suggestion['pattern']}** → {suggestion['category_name']} "
+                f"({suggestion['occurrences']} transações)"
+            )
+            st.caption("Exemplos: " + ", ".join(suggestion["examples"]))
+            if can_edit() and st.button(
+                "Criar regra e recategorizar", key=f"{prefix}-accept-{index}"
+            ):
+                payload = {k: suggestion[k] for k in ("pattern", "match_type", "category_id")}
+                call(client().post, "/rules", payload)
+                updated = call(client().post, "/transactions/recategorize")
+                # aviso fixo do topo: continua depois de recarregar (a sugestão some da lista)
+                st.session_state["notice"] = (
+                    f"Regra criada; {updated['updated']} transações atualizadas."
+                )
+                st.rerun()
+
+
 FORMAT_LABEL = {
     "nubank_account_csv": "Nubank conta (CSV)",
     "nubank_card_csv": "Nubank fatura (CSV)",
@@ -1108,24 +1217,7 @@ def statement_when(record: dict[str, Any]) -> str:
 
 def rules_section() -> None:
     st.subheader("Sugestões")
-    suggestions = call(client().get, "/rules/suggestions")
-    if not suggestions:
-        st.caption(
-            "Sem sugestões por enquanto. Elas aparecem quando você categoriza à mão o mesmo "
-            "estabelecimento 2 ou mais vezes."
-        )
-    for index, suggestion in enumerate(suggestions):
-        with st.container(border=True):
-            st.markdown(
-                f"**{suggestion['pattern']}** → {suggestion['category_name']} "
-                f"({suggestion['occurrences']} transações)"
-            )
-            st.caption("Exemplos: " + ", ".join(suggestion["examples"]))
-            if can_edit() and st.button("Criar regra e recategorizar", key=f"accept-{index}"):
-                payload = {k: suggestion[k] for k in ("pattern", "match_type", "category_id")}
-                call(client().post, "/rules", payload)
-                updated = call(client().post, "/transactions/recategorize")
-                st.success(f"Regra criada; {updated['updated']} transações atualizadas.")
+    suggestions_block("rules")
 
     st.subheader("Testar uma descrição")
     with st.form("rule-test"):
