@@ -527,3 +527,81 @@ def test_budget_can_create_its_category(
 
     created = next(c for c in fake_api.calls if c[:2] == ("POST", "/budgets"))
     assert created[2]["json"]["category_id"] == 9
+
+
+IMPORTED = {
+    "id": 7,
+    "account_id": 1,
+    "filename": "fatura.csv",
+    "format": "nubank_card_csv",
+    "total_rows": 3,
+    "imported_count": 3,
+    "duplicate_count": 0,
+    "error_count": 0,
+    "created_by_id": 1,
+    "created_by_name": "Usuária Demo",
+    "created_at": "2026-12-20T12:00:00Z",
+    "errors": [],
+}
+
+
+def uncategorized(import_id: int, n: int) -> dict[str, Any]:
+    return {
+        "id": 100 + n,
+        "date": "2026-12-10",
+        "description": f"LOJA {n}",
+        "category_id": None,
+        "categorized_by": None,
+        "account_id": 1,
+        "amount": "-10.00",
+        "import_id": import_id,
+    }
+
+
+def after_import(fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]) -> AppTest:
+    app = run(logged_in(AppTest.from_file(APP)))
+    app.session_state["last_import"] = {
+        **IMPORTED,
+        "workspace_id": app.session_state["workspace_id"],
+    }
+    return open_page(app, "Importar extrato")
+
+
+def test_import_shows_only_its_uncategorized_rows(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    fake_api.routes[("GET", "/transactions")] = {
+        # duas desta importação e uma de outra: só as duas aparecem
+        "items": [uncategorized(7, 1), uncategorized(7, 2), uncategorized(3, 3)],
+        "total": 3,
+    }
+    app = after_import(fake_api, logged_in)
+
+    assert any("Faltam 2 sem categoria" in m.value for m in app.markdown)
+    [editor] = [e for e in app.dataframe if "import-editor" in str(e.proto)]
+    assert list(editor.value["Descrição"]) == ["LOJA 1", "LOJA 2"]
+    assert any("Regras sugeridas" in m.value for m in app.markdown)
+    asked = next(c for c in fake_api.calls if c[1] == "/transactions")[2]["params"]
+    assert asked["uncategorized"] is True and asked["account_id"] == 1
+
+
+def test_import_with_everything_categorized_says_so(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    fake_api.routes[("GET", "/transactions")] = {"items": [], "total": 0}
+    app = after_import(fake_api, logged_in)
+
+    assert any("Tudo categorizado pelas regras" in s.value for s in app.success)
+    assert not [e for e in app.dataframe if "import-editor" in str(e.proto)]
+
+
+def test_import_result_closes_with_done(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    fake_api.routes[("GET", "/transactions")] = {"items": [], "total": 0}
+    app = after_import(fake_api, logged_in)
+
+    app = run(next(b for b in app.button if b.label == "Concluir").click())
+
+    assert "last_import" not in app.session_state
+    assert not any("Extrato importado" in m.value for m in app.markdown)
