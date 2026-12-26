@@ -143,3 +143,20 @@ def test_period_text() -> None:
 
     assert period_text(dt.date(2026, 12, 1), dt.date(2026, 12, 26)) == "01/12 a 26/12/2026"
     assert period_text(dt.date(2025, 12, 1), dt.date(2026, 1, 5)) == "01/12/2025 a 05/01/2026"
+
+
+def test_status_changes_keeps_the_new_choice() -> None:
+    from formatting import status_changes
+
+    before = [["Pendente"], ["Pago"], ["Pendente"]]
+    after = [["Pendente", "Pago"], [], ["Pendente"]]  # escolheu Pago; esvaziou; nada
+    assert status_changes(before, after) == {0: "Pago"}
+
+
+def test_selected_index_reads_the_clicked_bar() -> None:
+    import charts
+
+    assert charts.selected_index(None) is None
+    assert charts.selected_index({"selection": {"selected": []}}) is None
+    event = {"selection": {"selected": [{"series_index": 0, "data_indices": [2]}]}}
+    assert charts.selected_index(event) == 2

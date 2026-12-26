@@ -52,3 +52,15 @@ def period_text(start: dt.date, end: dt.date) -> str:
     if start.year == end.year:
         return f"{start:%d/%m} a {end:%d/%m/%Y}"
     return f"{start:%d/%m/%Y} a {end:%d/%m/%Y}"
+
+
+def status_changes(before: list[list[str] | None], after: list[list[str] | None]) -> dict[int, str]:
+    """Linhas cujo status mudou na tabela. A coluna de selos aceita mais de um: vale o que
+    foi escolhido agora (o que não estava antes); esvaziar a célula não muda nada."""
+    changes = {}
+    for row, (old, new) in enumerate(zip(before, after, strict=True)):
+        old, new = list(old or []), list(new or [])
+        added = [x for x in new if x not in old]
+        if added:
+            changes[row] = added[-1]
+    return changes

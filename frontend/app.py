@@ -592,6 +592,22 @@ def first_steps() -> None:
             st.markdown(f"{icon} {'~~' + what + '~~' if done else f'**{what}**'} · {where}")
 
 
+def open_transactions(
+    category_id: int | None = None, uncategorized: bool = False, kind: str = "Todas"
+) -> None:
+    """Do Painel para a lista de Transações com os filtros prontos (o mês já é o mesmo)."""
+    st.session_state["aba"] = "lista"
+    st.session_state["tx-search"] = ""
+    st.session_state["tx-category"] = category_id
+    st.session_state["tx-uncategorized"] = uncategorized
+    st.session_state["tx-kind"] = kind
+    st.session_state["tx-page"] = 1
+    # o gráfico guarda a barra clicada: sem limpar, voltar ao Painel mandaria de novo para cá
+    for chart in ("grafico-categorias", "grafico-metas"):
+        st.session_state.pop(chart, None)
+    st.switch_page(st.session_state["nav_pages"]["transacoes"])
+
+
 def dashboard() -> None:
     first_steps()
     head = st.container(horizontal=True, vertical_alignment="bottom")
@@ -653,7 +669,11 @@ def dashboard() -> None:
     )
 
     left, right = st.columns(2, gap="medium")
-    with left, st.card("Despesas por categoria", icon=":material/donut_small:"):
+    with left, st.card("Despesas por categoria", icon=":material/donut_small:") as card:
+        if card.header_extras.button(
+            "Ver despesas", icon=":material/list:", key="see-expenses", type="tertiary"
+        ):
+            open_transactions(kind="Despesas")
         report = call(api.get, "/reports/by-category", **params)
         if not report["categories"]:
             st.caption("Nenhuma despesa no período.")
@@ -668,13 +688,20 @@ def dashboard() -> None:
                 }
             )
             biggest = frame.nlargest(1, "total").iloc[0]
-            st.echarts_chart(
-                charts.category_bars(frame),
+            spec = charts.category_bars(frame)
+            event = st.echarts_chart(
+                spec,
                 key="grafico-categorias",
                 height=charts.bars_height(len(frame)),
+                on_select="rerun",
                 alt=f"Despesas por categoria; a maior é {biggest['categoria']}, "
                 f"com {biggest['valor']}",
             )
+            ids = {c["category_name"]: c["category_id"] for c in report["categories"]}
+            if (index := charts.selected_index(event)) is not None:
+                name = spec["dataset"]["source"]["categoria"].iloc[index]
+                open_transactions(ids.get(name), uncategorized=ids.get(name) is None)
+            st.caption("Clique numa barra para ver as transações da categoria.")
     with right, st.card("Receitas e despesas por mês", icon=":material/bar_chart:"):
         if not moved:
             st.caption("Nenhuma movimentação nos últimos 12 meses.")
@@ -728,7 +755,7 @@ def dashboard() -> None:
                 }
             )
             over = [b["category_name"] for b in budgets if b["status"] == "exceeded"]
-            st.echarts_chart(
+            event = st.echarts_chart(
                 charts.budget_bars(
                     frame,
                     theme_color("greenColor"),
@@ -737,10 +764,18 @@ def dashboard() -> None:
                 ),
                 height=charts.bars_height(len(frame), charts.BUDGET_ROW_HEIGHT),
                 key="grafico-metas",
+                on_select="rerun",
                 alt="Uso das metas do mês; "
                 + (f"estourou: {', '.join(over)}" if over else "nenhuma estourou"),
             )
-    with right, st.card("Maiores despesas", icon=":material/receipt_long:"):
+            if (index := charts.selected_index(event)) is not None and index < len(budgets):
+                open_transactions(budgets[index]["category_id"])
+            st.caption("Clique numa meta para ver o que entrou nela.")
+    with right, st.card("Maiores despesas", icon=":material/receipt_long:") as card:
+        if card.header_extras.button(
+            "Ver todas", icon=":material/list:", key="see-top", type="tertiary"
+        ):
+            open_transactions(kind="Despesas")
         top = pd.DataFrame(call(api.get, "/reports/top-expenses", limit=8, **params)["items"])
         if top.empty:
             st.caption("Nenhuma despesa no período.")
@@ -860,10 +895,21 @@ def budgets_manager() -> None:
 
 def transactions_list() -> None:
     start, end, account_id = period_filters("tx")
-    left, middle, right = st.columns([2, 1, 1])
-    search = left.text_input("Buscar na descrição")
-    kind_label = middle.selectbox("Tipo", ["Todas", "Despesas", "Receitas"])
-    only_uncategorized = right.checkbox("Só sem categoria")
+    names = categories()
+    search_col, category_col, kind_col, check_col = st.columns(
+        [2, 1.4, 1, 1], vertical_alignment="bottom"
+    )
+    search = search_col.text_input("Buscar na descrição", key="tx-search")
+    if st.session_state.get("tx-category") not in (None, *names):
+        st.session_state["tx-category"] = None  # categoria apagada ou de outro workspace
+    category_id = category_col.selectbox(
+        "Categoria",
+        [None, *names],
+        format_func=lambda c: "Todas" if c is None else names[c],
+        key="tx-category",
+    )
+    kind_label = kind_col.selectbox("Tipo", ["Todas", "Despesas", "Receitas"], key="tx-kind")
+    only_uncategorized = check_col.checkbox("Só sem categoria", key="tx-uncategorized")
     page_size = 50
     page = int(st.session_state.get("tx-page", 1))
 
@@ -874,6 +920,7 @@ def transactions_list() -> None:
         end_date=end,
         account_id=account_id,
         search=search or None,
+        category_id=category_id,
         kind={"Despesas": "expense", "Receitas": "income"}.get(kind_label),
         uncategorized=True if only_uncategorized else None,
         limit=page_size,
@@ -886,7 +933,6 @@ def transactions_list() -> None:
         bar.number_input("Página", min_value=1, max_value=pages, step=1, key="tx-page", width=140)
     if not result["items"]:
         return
-    names = categories()
     account_names = {a["id"]: a["name"] for a in accounts()}
     frame = pd.DataFrame(result["items"])
     shown = pd.DataFrame(
@@ -1493,37 +1539,67 @@ def planning_page() -> None:
 def expenses_section(data: dict[str, Any]) -> None:
     if not data["expenses"]:
         st.info("Nenhuma despesa lançada neste mês.")
-    else:
+        return
+    frame = entries_frame(data["expenses"])
+    badges = status_badges(
+        [STATUS_TEXT["paid"], STATUS_TEXT["pending"]],
+        # o selo tem sempre texto branco: os tons do modo claro, mais escuros,
+        # passam de 4,5:1 nos dois modos (os do escuro davam 2:1)
+        [theme_color("greenColor", "light"), theme_color("orangeColor", "light")],
+    )
+    if not can_edit():
         table(
-            entries_frame(data["expenses"]),
-            alt="Despesas do mês, com valor, status e vencimento",
-            extra={
-                "Status": status_badges(
-                    [STATUS_TEXT["paid"], STATUS_TEXT["pending"]],
-                    # o selo tem sempre texto branco: os tons do modo claro, mais escuros,
-                    # passam de 4,5:1 nos dois modos (os do escuro davam 2:1)
-                    [theme_color("greenColor", "light"), theme_color("orangeColor", "light")],
-                )
-            },
+            frame, alt="Despesas do mês, com valor, status e vencimento", extra={"Status": badges}
         )
-    if data["expenses"] and can_edit():
-        with st.form("plan-status", border=True):
-            st.markdown("**Marcar como pago ou pendente**")
-            by_label = {entry_label(e): e for e in data["expenses"]}
-            chosen = st.selectbox("Lançamento", list(by_label))
-            new_status = st.radio(
-                "Status", ["pending", "paid"], format_func=STATUS_TEXT.get, horizontal=True
+        return
+    ids = [e["id"] for e in data["expenses"]]
+    # com os status na chave, salvar recria a tabela limpa (sem a edição antiga por cima)
+    signature = str([ids, [e["status"] for e in data["expenses"]]])
+    edited = st.data_editor(
+        frame,
+        hide_index=True,
+        width="stretch",
+        disabled=[c for c in frame.columns if c != "Status"],
+        key="plan-editor-" + hashlib.sha256(signature.encode()).hexdigest()[:12],
+        column_config={
+            c: MEDIUM if c == "Descrição" else MONEY if c in MONEY_COLUMNS else SMALL
+            for c in frame.columns
+        }
+        | {
+            "Status": st.column_config.MultiselectColumn(
+                "Status",
+                options=[STATUS_TEXT["paid"], STATUS_TEXT["pending"]],
+                color=[theme_color("greenColor", "light"), theme_color("orangeColor", "light")],
+                width="small",
+                help="Clique e escolha Pago ou Pendente.",
             )
-            actual = st.number_input(
-                "Valor real pago (opcional)", min_value=0.0, value=None, step=0.01, format="%.2f"
-            )
-            if st.form_submit_button("Confirmar"):
-                payload: dict[str, Any] = {"status": new_status}
-                if actual:
-                    payload["actual_amount"] = money(actual)
-                call(client().patch, f"/planning/entries/{by_label[chosen]['id']}", payload)
-                st.toast(f"Status atualizado para {STATUS_TEXT[new_status]}")
-                st.rerun()
+        },
+    )
+    changes = formatting.status_changes(list(frame["Status"]), list(edited["Status"]))
+    if changes and st.button(
+        f"Salvar {len(changes)} status", type="primary", icon=":material/save:", key="plan-save"
+    ):
+        by_text = {text: key for key, text in STATUS_TEXT.items()}
+        for row, text in changes.items():
+            call(client().patch, f"/planning/entries/{ids[row]}", {"status": by_text[text]})
+        st.toast(f"{len(changes)} status atualizado(s)")
+        st.rerun()
+    with (
+        st.expander("Paguei um valor diferente do previsto"),
+        st.form("plan-status", border=False),
+    ):
+        by_label = {entry_label(e): e for e in data["expenses"]}
+        chosen = st.selectbox("Lançamento", list(by_label))
+        actual = st.number_input(
+            "Valor real pago", min_value=0.0, value=None, step=0.01, format="%.2f"
+        )
+        if st.form_submit_button("Marcar como pago com este valor"):
+            payload: dict[str, Any] = {"status": "paid"}
+            if actual:
+                payload["actual_amount"] = money(actual)
+            call(client().patch, f"/planning/entries/{by_label[chosen]['id']}", payload)
+            st.toast("Marcado como pago")
+            st.rerun()
 
 
 def receivables_section(data: dict[str, Any]) -> None:
@@ -2270,19 +2346,18 @@ def main() -> None:
         return
     # Menu no topo: no celular vira um botão que fecha sozinho depois da escolha
     # (o menu lateral ficava aberto cobrindo a página).
-    page = st.navigation(
-        [
-            st.Page(fn, title=title, url_path=path, icon=icon, default=index == 0)
-            for index, (title, (fn, path, icon)) in enumerate(
-                menu_pages(st.session_state.get("user", {})).items()
-            )
-        ]
-        + [
-            st.Page(fn, title=title, url_path=path, icon=icon, visibility="hidden")
-            for title, (fn, path, icon) in HIDDEN_PAGES.items()
-        ],
-        position="top",
-    )
+    pages = [
+        st.Page(fn, title=title, url_path=path, icon=icon, default=index == 0)
+        for index, (title, (fn, path, icon)) in enumerate(
+            menu_pages(st.session_state.get("user", {})).items()
+        )
+    ] + [
+        st.Page(fn, title=title, url_path=path, icon=icon, visibility="hidden")
+        for title, (fn, path, icon) in HIDDEN_PAGES.items()
+    ]
+    # para st.switch_page (os cliques do Painel): páginas de função não têm arquivo
+    st.session_state["nav_pages"] = {pg.url_path: pg for pg in pages}
+    page = st.navigation(pages, position="top")
     # ao trocar de página, recarrega os workspaces: o papel pode ter mudado (outra pessoa
     # pode ter promovido, rebaixado ou removido você)
     if st.session_state.get("last_page") != page.url_path:

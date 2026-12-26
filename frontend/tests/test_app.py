@@ -605,3 +605,27 @@ def test_import_result_closes_with_done(
 
     assert "last_import" not in app.session_state
     assert not any("Extrato importado" in m.value for m in app.markdown)
+
+
+def test_dashboard_card_opens_the_filtered_transactions(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    app = run(logged_in(AppTest.from_file(APP)))
+
+    app = run(next(b for b in app.button if b.label == "Ver despesas").click())
+
+    assert app.header[0].value == "Transações"
+    assert next(s for s in app.selectbox if s.label == "Tipo").value == "Despesas"
+    listed = [c for c in fake_api.calls if c[1] == "/transactions"][-1][2]["params"]
+    assert listed["kind"] == "expense"
+
+
+def test_transactions_can_be_filtered_by_category(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    app = open_page(run(logged_in(AppTest.from_file(APP))), "Transações")
+
+    app = run(next(s for s in app.selectbox if s.label == "Categoria").set_value(1))
+
+    listed = [c for c in fake_api.calls if c[1] == "/transactions"][-1][2]["params"]
+    assert listed["category_id"] == 1

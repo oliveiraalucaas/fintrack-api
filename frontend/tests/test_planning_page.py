@@ -73,9 +73,8 @@ def test_mark_expense_as_paid_with_actual_amount(
     next(s for s in app.selectbox if s.label == "Lançamento").set_value(
         "Notebook · Eu · 4/12 · R$ 416,50"
     )
-    next(r for r in app.radio if r.label == "Status").set_value("paid")
     next(n for n in app.number_input if n.label.startswith("Valor real pago")).set_value(420.0)
-    run(next(b for b in app.button if b.label == "Confirmar").click())
+    run(next(b for b in app.button if b.label == "Marcar como pago com este valor").click())
 
     [patch] = calls(fake_api, "PATCH", "/planning/entries/")
     assert patch[1] == "/planning/entries/11"
@@ -259,3 +258,14 @@ def test_reader_gets_no_add_button(
     app = open_page(run(as_member(logged_in(AppTest.from_file(APP)))), "Planejamento")
 
     assert add_button(app) == []
+
+
+def test_expense_status_is_edited_in_the_table(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    app = open_planning(fake_api, logged_in)
+
+    [editor] = [e for e in app.dataframe if "plan-editor" in str(e.proto)]
+    columns = json.loads(editor.proto.columns)
+    assert columns["Status"]["type_config"]["type"] == "multiselect"
+    assert not [b for b in app.button if b.label.startswith("Salvar") and "status" in b.label]
