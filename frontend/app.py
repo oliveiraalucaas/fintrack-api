@@ -441,6 +441,7 @@ def categories() -> dict[int, str]:
 
 
 CUSTOM_PERIOD = "personalizado"
+NBSP = "\u00a0"
 
 
 def create_category(name: str, kind: str) -> int:
@@ -734,14 +735,14 @@ def bills_card(due: list[dict[str, Any]], today: dt.date) -> None:
         for entry in due[:6]:
             when = due_text(dt.date.fromisoformat(entry["due_date"]), today)
             late = when.startswith("Atrasada")
-            amount = brl(entry["actual_amount"] or entry["expected_amount"])
-            row = st.container(horizontal=True, vertical_alignment="center")
-            row.markdown(
-                f"**{entry['description']}** · {amount}"
-                f"  \n{':red[' + when + ']' if late else when}",
-                width="stretch",
+            # espaço que não quebra: em tela estreita "R$" ficava numa linha e o valor na outra
+            amount = brl(entry["actual_amount"] or entry["expected_amount"]).replace(" ", NBSP)
+            # colunas que não empilham: com descrição longa o botão ia para a linha de baixo
+            text, action = st.columns([2, 1], vertical_alignment="center", gap=None, wrap=False)
+            text.markdown(
+                f"**{entry['description']}** · {amount}  \n{':red[' + when + ']' if late else when}"
             )
-            if can_edit() and row.button(
+            if can_edit() and action.button(
                 "Paguei", icon=":material/check:", key=f"pay-{entry['id']}"
             ):
                 call(client().patch, f"/planning/entries/{entry['id']}", {"status": "paid"})
@@ -787,16 +788,18 @@ def budgets_card(month: str) -> None:
             st.caption(f"As {len(budgets)} metas estão dentro do limite.")
             return
         for budget in sorted(alert, key=lambda b: -float(b["percentage_used"])):
-            row = st.container(horizontal=True, vertical_alignment="center")
+            text, action = st.columns([2, 1], vertical_alignment="center", gap=None, wrap=False)
             status = STATUS_LABEL[budget["status"]]
             color = "red" if budget["status"] == "exceeded" else "orange"
-            row.markdown(
+            text.markdown(
                 f"**{budget['category_name']}** · :{color}[{status}]  \n"
-                f"{brl_whole(budget['spent'])} de {brl_whole(budget['monthly_limit'])} "
-                f"({round(float(budget['percentage_used']))}%)",
-                width="stretch",
+                f"{brl_whole(budget['spent']).replace(' ', NBSP)} de "
+                f"{brl_whole(budget['monthly_limit']).replace(' ', NBSP)} "
+                f"({round(float(budget['percentage_used']))}%)"
             )
-            if row.button("Ver", icon=":material/list:", key=f"budget-see-{budget['category_id']}"):
+            if action.button(
+                "Ver", icon=":material/list:", key=f"budget-see-{budget['category_id']}"
+            ):
                 open_transactions(budget["category_id"])
 
 
