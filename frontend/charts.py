@@ -64,6 +64,7 @@ def category_bars(frame: pd.DataFrame) -> Option:
                 "type": "bar",
                 "encode": {"x": "total", "y": "categoria"},
                 "barMaxWidth": 20,
+                "selectedMode": "single",  # clicar numa barra abre as transações dela
                 "label": {"show": True, "position": "right", "formatter": "{@valor}"},
             }
         ],
@@ -127,6 +128,7 @@ def budget_bars(frame: pd.DataFrame, ok: str, warning: str, exceeded: str) -> Op
             {
                 **bar,
                 "z": 3,
+                "selectedMode": "single",  # clicar numa meta abre as transações dela
                 "data": [
                     {
                         "name": row.categoria,
@@ -187,3 +189,12 @@ def balance_line(frame: pd.DataFrame, positive: str, negative: str) -> Option:
             }
         ],
     }
+
+
+def selected_index(event: Any) -> int | None:
+    """Índice da barra clicada num gráfico com selectedMode (ou None, sem clique)."""
+    groups = (event or {}).get("selection", {}).get("selected", [])
+    for group in groups:
+        if group.get("data_indices"):
+            return int(group["data_indices"][0])
+    return None
