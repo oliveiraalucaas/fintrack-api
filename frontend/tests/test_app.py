@@ -22,6 +22,7 @@ PAGE_PATHS = {
     "Membros": "membros",
     "Configurações": "configuracoes",
     "Minha conta": "minha-conta",
+    "Contas e categorias": "cadastros",
 }
 # endereço antigo -> título da página que ele abre agora
 OPENS = {
@@ -30,6 +31,7 @@ OPENS = {
     "Exportar": "Painel",
     "Membros": "Configurações",
     "Minha conta": "Configurações",
+    "Contas e categorias": "Configurações",
 }
 
 
@@ -366,3 +368,48 @@ def test_rule_is_created_from_the_screen(
         "category_id": 1,
         "priority": 0,
     }
+
+
+def test_demo_is_the_main_button_on_the_login_page(fake_api: FakeApi) -> None:
+    app = run(AppTest.from_file(APP))
+
+    demo = next(b for b in app.button if b.label == "Entrar com a conta demo")
+    assert demo.proto.type == "primary"
+    assert [t.label for t in app.tabs] == ["Entrar", "Criar conta"]
+
+
+def test_account_is_created_from_the_screen(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    fake_api.routes[("POST", "/accounts")] = {"id": 2, "name": "Inter", "type": "checking"}
+    app = open_page(run(logged_in(AppTest.from_file(APP))), "Contas e categorias")
+
+    assert app.dataframe[0].value.iloc[0]["Tipo"] == "conta corrente"
+    next(t for t in app.text_input if t.label == "Nome" and t.key != "category-name").input("Inter")
+    run(next(b for b in app.button if b.label == "Criar conta").click())
+
+    created = next(c for c in fake_api.calls if c[:2] == ("POST", "/accounts"))
+    assert created[2]["json"] == {"name": "Inter", "type": "checking"}
+
+
+def test_first_steps_show_what_is_missing(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    fake_api.routes[("GET", "/accounts")] = []
+    fake_api.routes[("GET", "/budgets")] = []
+    app = logged_in(AppTest.from_file(APP))
+    app.session_state["user"] = {"id": 2, "email": "ana@example.com", "full_name": "Ana"}
+    run(app)
+
+    text = " ".join(m.value for m in app.markdown)
+    assert "**Crie uma conta**" in text
+    assert "**Dê um limite por mês a uma categoria**" in text
+
+
+def test_demo_gets_no_first_steps(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    fake_api.routes[("GET", "/budgets")] = []
+    app = run(logged_in(AppTest.from_file(APP)))
+
+    assert not [m for m in app.markdown if "Crie uma conta" in m.value]
