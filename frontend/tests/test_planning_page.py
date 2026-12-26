@@ -5,7 +5,7 @@ from typing import Any
 
 from streamlit.testing.v1 import AppTest
 
-from tests.conftest import APP, FakeApi, echarts
+from tests.conftest import APP, FakeApi, echarts, open_add
 from tests.test_app import open_page, run
 from tests.test_workspaces_ui import CASA, as_member
 
@@ -100,7 +100,7 @@ def test_new_installment_entry(fake_api: FakeApi, logged_in: Callable[[AppTest],
         "series_id": "s",
         "entries": [ENTRY, ENTRY, ENTRY],
     }
-    app = open_planning(fake_api, logged_in)
+    app = open_add(open_planning(fake_api, logged_in))  # no Planejamento abre em "Conta do mês"
 
     next(t for t in app.text_input if t.label == "Descrição").set_value("Geladeira")
     totals = [n for n in app.number_input if n.label == "Total de parcelas"]
@@ -121,11 +121,11 @@ def test_new_installment_entry(fake_api: FakeApi, logged_in: Callable[[AppTest],
 
 def test_new_receivable(fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]) -> None:
     fake_api.routes[("POST", "/planning/entries")] = {"series_id": None, "entries": [ENTRY]}
-    app = open_planning(fake_api, logged_in)
+    app = open_add(open_planning(fake_api, logged_in), "receber")
 
     next(t for t in app.text_input if t.label == "Pessoa").set_value("Carla")
     next(n for n in app.number_input if n.label == "Valor da parcela").set_value(380.0)
-    run([b for b in app.button if b.label == "Salvar"][1].click())
+    run(next(b for b in app.button if b.label == "Salvar").click())
 
     [post] = calls(fake_api, "POST", "/planning/entries")
     body = post[2]["json"]
@@ -143,7 +143,7 @@ def test_api_validation_error_is_shown(
     fake_api.routes[("POST", "/planning/entries")] = httpx.Response(
         422, json={"detail": [{"msg": "Value error, informe o valor previsto ou o valor real"}]}
     )
-    app = open_planning(fake_api, logged_in)
+    app = open_add(open_planning(fake_api, logged_in))
 
     run(next(b for b in app.button if b.label == "Salvar").click())
 
@@ -236,32 +236,19 @@ def test_salary_not_defined(fake_api: FakeApi, logged_in: Callable[[AppTest], Ap
 
 
 def add_button(app: AppTest) -> list[Any]:
-    """O botão "Adicionar" do topo (um popover com os formulários)."""
-
-    def walk(block: Any) -> list[Any]:
-        found = []
-        for child in getattr(block, "children", {}).values():
-            if getattr(child, "type", None) == "popover" and 'label: "Adicionar"' in str(
-                child.proto
-            ):
-                found.append(child)
-            found += walk(child)
-        return found
-
-    return walk(app.main)
+    return [b for b in app.button if b.label == "Adicionar"]
 
 
-def test_add_button_at_the_top_holds_the_forms(
+def test_add_button_opens_on_the_month_bill(
     fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
 ) -> None:
-    app = open_planning(fake_api, logged_in)
+    app = open_add(open_planning(fake_api, logged_in))
 
-    [popover] = add_button(app)
-    inside = str(popover)
-    assert "Descrição" in inside and "Pessoa" in inside  # lançamento e a receber
+    picker = next(g for g in app.button_group if g.label == "O que você quer registrar?")
+    assert picker.value == "conta"  # no Planejamento, o mais provável é uma conta do mês
+    assert any(t.label == "Pessoa (opcional)" for t in app.text_input)
     tabs = [t.label for t in app.tabs]
-    assert tabs[:2] == ["Lançamento", "A receber"]  # dentro do "Adicionar"
-    assert tabs[2:5] == ["Despesas (2)", "A receber (1)", "Evolução do saldo"]
+    assert tabs[:3] == ["Despesas (2)", "A receber (1)", "Evolução do saldo"]
 
 
 def test_reader_gets_no_add_button(
