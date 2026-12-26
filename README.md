@@ -57,15 +57,26 @@ API REST de finanças pessoais em **Python + FastAPI**. Você importa o extrato 
 
 ## Interface web (Streamlit)
 
-A pasta [`frontend/`](frontend/) tem uma interface em **Streamlit** que consome a API: painel com indicadores, gráficos e metas, planejamento mensal com contas, parcelas e valores a receber, importação da planilha do Google Sheets (com prévia antes de gravar, histórico e desfazer), lista de transações com filtros, importação de extratos, sugestões de regras e exportação em Excel e PDF. Um seletor na barra lateral troca de workspace, e a página **Membros** gera os links de convite, muda papéis e cuida de sair, passar a posse e excluir o workspace; quem é leitor vê tudo sem os formulários de edição. Com a conta demo, troque para o workspace **Casa** para ver o planejamento a dois: quem lançou cada gasto e a renda somando o salário das duas pessoas. Ela tem botões para entrar com a conta demo ou com o Google e está no ar em **https://lom-fintrack-api.streamlit.app** (Streamlit Community Cloud).
+A pasta [`frontend/`](frontend/) tem uma interface em **Streamlit 1.69** que consome a API, no ar em **https://lom-fintrack-api.streamlit.app** (Streamlit Community Cloud). Dá para entrar com a conta demo (botão principal da tela de entrar), com e-mail e senha ou com o Google. O menu tem quatro itens:
 
-![Demonstração da interface: login demo, painel, transações, regras e exportação](docs/screenshots/demo.gif)
+- **Painel:** receitas, despesas, saldo e taxa de poupança comparados com os mesmos dias do mês anterior (com minigráfico dos últimos 6 meses), despesas por categoria, receitas e despesas por mês, metas do mês (criadas e ajustadas no próprio card) e maiores despesas. O relatório em Excel ou PDF sai do botão **Baixar relatório**. Quem acabou de criar a conta vê os primeiros passos que faltam.
+- **Planejamento:** contas do mês, parcelas e valores a receber de outras pessoas, com previsto e real, em abas (Despesas, A receber, Evolução do saldo); o botão **Adicionar** abre os formulários, e a planilha do Google Sheets pode ser importada com prévia, histórico e desfazer.
+- **Transações:** lançamentos com filtros e paginação, categoria editada direto na tabela, nova transação à mão e exclusão; importação de extratos CSV/OFX com histórico e desfazer; regras de categorização, sugestões a partir das correções e teste de uma descrição.
+- **Configurações:** membros e convites por link, contas e categorias, e a sua conta (sair e excluir).
 
-![Painel da interface Streamlit](docs/screenshots/streamlit-painel.png)
+Um seletor na barra lateral troca de workspace; quem é leitor vê tudo sem os formulários de edição. Com a conta demo, troque para o workspace **Casa** para ver o planejamento a dois: quem lançou cada gasto e a renda somando o salário das duas pessoas. O tema (azul, fonte IBM Plex Sans) segue o modo claro ou escuro do aparelho, e as telas foram conferidas no computador e no celular.
 
-![Workspace Casa da conta demo: membros e papéis](docs/screenshots/streamlit-membros.png)
+![Demonstração da interface: entrar com a demo, painel, transações, regras, planejamento e contas](docs/screenshots/demo.gif)
+
+![Painel: indicadores com comparação, gráficos e metas](docs/screenshots/streamlit-painel.png)
+
+![Transações: filtros, categoria editável na tabela e nova transação](docs/screenshots/streamlit-transacoes.png)
 
 ![Planejamento a dois na Casa: quem lançou cada gasto](docs/screenshots/streamlit-planejamento-casa.png)
+
+![Configurações: contas e categorias](docs/screenshots/streamlit-contas.png)
+
+![Workspace Casa da conta demo: membros e papéis](docs/screenshots/streamlit-membros.png)
 
 ```bash
 make frontend     # interface em http://localhost:8501 apontando para a API local
@@ -251,6 +262,7 @@ Os previews estão desativados (`ignoreCommand` em `vercel.json`): a validação
   - [x] Regras de exclusão de conta com workspace compartilhado e demo compartilhado
 - [x] Importar a planilha do Google Sheets (abas Lançamentos e A_Receber) no planejamento, com histórico e desfazer
 - [x] Painel da administração do sistema, só com totais
+- [x] Repaginação da interface (tema próprio, menu com quatro itens, gráficos ECharts, edição na própria tela e primeiros passos)
 
 ## Licença
 

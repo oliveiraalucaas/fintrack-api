@@ -137,7 +137,8 @@ def test_dashboard_shows_budget_status(
     [(spec, _frame, alt)] = [c for c in echarts(app) if "Uso das metas" in c[2]]
     [mercado] = [d for d in spec["series"][0]["data"] if d["name"] == "Mercado"]
     assert "R$ 550,25 de R$ 500,00" in mercado["tooltip"]["formatter"]
-    assert "estourou" in mercado["label"]["formatter"]  # escrito na barra: não só a cor
+    [track] = [d for d in spec["series"][1]["data"] if d["name"] == "Mercado"]
+    assert "estourou" in track["label"]["formatter"]  # escrito ao lado: não só a cor
     assert "estourou: Mercado" in alt
 
 
