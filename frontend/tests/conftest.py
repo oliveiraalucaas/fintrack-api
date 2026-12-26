@@ -212,6 +212,7 @@ def logged_in() -> Callable[[Any], Any]:
     def _login(app: Any) -> Any:
         app.session_state["token"] = "token-falso"
         app.session_state["user"] = ROUTES[("GET", "/users/me")]
+        app.session_state["help_seen"] = True  # o "Como usar" automático tem testes próprios
         return app
 
     return _login
