@@ -822,3 +822,72 @@ def test_public_demo_cannot_change_workspaces(client: TestClient, db: Session) -
     )
     assert created.status_code == 201
     assert created.json()["created_by_name"] == "Usuária Demo"
+
+
+# --- convites achados pelo e-mail (login do Google perde o link) ------------------------
+
+
+def google(db: Session, user: User) -> User:
+    user.google_sub = f"google-{user.id}"
+    db.commit()
+    return user
+
+
+def test_google_account_finds_and_accepts_invite_without_the_link(
+    client: TestClient, db: Session, ana: User, bruno: User, casa: int
+) -> None:
+    invite(client, ana, casa, bruno.email, "viewer")
+    google(db, bruno)
+
+    mine = client.get("/invites/mine", headers=h(bruno))
+    assert mine.status_code == 200
+    [pending] = mine.json()
+    assert pending == {**pending, "workspace_name": "Casa", "role": "viewer"}
+    assert pending["invited_by_name"] == "Ana Souza"
+    assert "token" not in pending and "email" not in pending
+
+    accepted = client.post(f"/invites/{pending['id']}/accept", headers=h(bruno))
+    assert accepted.status_code == 200
+    assert accepted.json()["id"] == casa
+    assert role_of(db, casa, bruno) == WorkspaceRole.VIEWER
+    # vale uma vez só, e sai da lista
+    assert client.post(f"/invites/{pending['id']}/accept", headers=h(bruno)).status_code == 404
+    assert client.get("/invites/mine", headers=h(bruno)).json() == []
+
+
+def test_password_account_only_accepts_with_the_link(
+    client: TestClient, ana: User, bruno: User, casa: int
+) -> None:
+    # sem o Google o e-mail não foi confirmado: quem se cadastrou com o e-mail de outra
+    # pessoa não pode achar o convite dela
+    created = invite(client, ana, casa, bruno.email)
+    assert client.get("/invites/mine", headers=h(bruno)).json() == []
+    assert client.post(f"/invites/{created['id']}/accept", headers=h(bruno)).status_code == 403
+    assert accept(client, bruno, created["token"]) == 200  # o link continua valendo
+
+
+def test_invite_for_another_email_is_not_found(
+    client: TestClient, db: Session, ana: User, bruno: User, carla: User, casa: int
+) -> None:
+    created = invite(client, ana, casa, carla.email)
+    google(db, bruno)
+    assert client.get("/invites/mine", headers=h(bruno)).json() == []
+    assert client.post(f"/invites/{created['id']}/accept", headers=h(bruno)).status_code == 404
+    assert client.post("/invites/999999/accept", headers=h(bruno)).status_code == 404
+
+
+def test_expired_invite_is_not_listed(
+    client: TestClient, db: Session, ana: User, bruno: User, casa: int
+) -> None:
+    created = invite(client, ana, casa, bruno.email)
+    google(db, bruno)
+    stored = db.get_one(WorkspaceInvite, created["id"])
+    stored.expires_at = dt.datetime.now(dt.UTC) - dt.timedelta(minutes=1)
+    db.commit()
+    assert client.get("/invites/mine", headers=h(bruno)).json() == []
+    assert client.post(f"/invites/{created['id']}/accept", headers=h(bruno)).status_code == 404
+
+
+def test_pending_invites_need_login(client: TestClient) -> None:
+    assert client.get("/invites/mine").status_code == 401
+    assert client.post("/invites/1/accept").status_code == 401

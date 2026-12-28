@@ -12,6 +12,7 @@ from app.schemas.workspace import (
     MemberRead,
     MemberUpdate,
     OwnershipTransfer,
+    PendingInvite,
     WorkspaceCreate,
     WorkspaceRead,
     WorkspaceUpdate,
@@ -160,3 +161,20 @@ def accept_invite(data: InviteToken, db: DbSession, user: CurrentUser, now: Now)
     """Aceita o convite e entra no workspace com o papel dado nele."""
     ensure_not_demo(user, DEMO_INVITES)
     return workspaces.accept_invite(db, data.token, user, now).to_read()
+
+
+@invites_router.get("/mine", response_model=list[PendingInvite])
+def my_invites(db: DbSession, user: CurrentUser, now: Now) -> list[PendingInvite]:
+    """Convites pendentes para o seu e-mail, sem precisar do link.
+
+    Só para contas ligadas ao Google, que confirmam o e-mail; nas outras volta vazio (o
+    convite continua valendo pelo link).
+    """
+    return workspaces.pending_invites(db, user, now)
+
+
+@invites_router.post("/{invite_id}/accept", response_model=WorkspaceRead)
+def accept_my_invite(invite_id: int, db: DbSession, user: CurrentUser, now: Now) -> WorkspaceRead:
+    """Aceita um convite de `GET /invites/mine` (conta ligada ao Google)."""
+    ensure_not_demo(user, DEMO_INVITES)
+    return workspaces.accept_pending_invite(db, invite_id, user, now).to_read()

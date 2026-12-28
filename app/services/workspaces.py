@@ -18,6 +18,7 @@ from app.schemas.workspace import (
     InvitePreview,
     InviteRead,
     MemberRead,
+    PendingInvite,
     WorkspaceRead,
 )
 from app.services.categories import add_default_categories
@@ -404,7 +405,56 @@ def preview_invite(db: Session, token: str, user: User, now: datetime) -> Invite
 
 def accept_invite(db: Session, token: str, user: User, now: datetime) -> Membership:
     """Entra no workspace do convite, que é apagado (vale uma vez só)."""
-    invite = _valid_invite(db, token, user, now)
+    return _join(db, _valid_invite(db, token, user, now), user)
+
+
+def _email_confirmed(user: User) -> bool:
+    # Só o Google confirma o e-mail: no cadastro com senha qualquer um digita o e-mail de
+    # outra pessoa, e achar o convite pelo e-mail deixaria essa conta entrar sem o link.
+    return user.google_sub is not None
+
+
+def pending_invites(db: Session, user: User, now: datetime) -> list[PendingInvite]:
+    """Convites para o e-mail da conta, para quem entrou com o Google.
+
+    O login do Google sai do app e volta numa sessão nova, sem o link do convite: assim o
+    convite aparece mesmo assim.
+    """
+    if not _email_confirmed(user):
+        return []
+    invites = db.scalars(
+        select(WorkspaceInvite)
+        .where(WorkspaceInvite.email == user.email.lower(), WorkspaceInvite.expires_at > now)
+        .order_by(WorkspaceInvite.created_at.desc(), WorkspaceInvite.id.desc())
+    )
+    pending = []
+    for invite in invites:
+        if db.get(WorkspaceMember, (invite.workspace_id, user.id)) is not None:
+            continue  # já entrou por outro caminho
+        read = _invite_read(db, invite)
+        pending.append(
+            PendingInvite(
+                id=invite.id,
+                workspace_name=db.get_one(Workspace, invite.workspace_id).name,
+                role=invite.role,
+                invited_by_name=read.invited_by_name,
+                expires_at=invite.expires_at,
+            )
+        )
+    return pending
+
+
+def accept_pending_invite(db: Session, invite_id: int, user: User, now: datetime) -> Membership:
+    """Aceita pelo id um convite de `pending_invites` (mesmas regras do aceite pelo link)."""
+    if not _email_confirmed(user):
+        raise ForbiddenError("entre com o Google ou abra o link do convite para aceitar")
+    invite = db.get(WorkspaceInvite, invite_id)
+    if invite is None or invite.expires_at <= now or invite.email != user.email.lower():
+        raise NotFoundError("convite inválido ou expirado")
+    return _join(db, invite, user)
+
+
+def _join(db: Session, invite: WorkspaceInvite, user: User) -> Membership:
     workspace_id, role = invite.workspace_id, invite.role
     # apagar com RETURNING garante que dois aceites ao mesmo tempo não passam os dois
     used = db.execute(

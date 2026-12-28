@@ -271,10 +271,57 @@ def discard_invite() -> None:
         del st.query_params["convite"]
 
 
+def pending_invites() -> list[dict[str, Any]]:
+    """Convites para o e-mail de quem entrou com o Google, buscados uma vez por sessão.
+
+    O login do Google sai do app e volta numa sessão nova, sem o ?convite= do link: a API
+    acha o convite pelo e-mail (confirmado pelo Google).
+    """
+    if not st.session_state.get("via_google"):
+        return []
+    if "pending_invites" not in st.session_state:
+        try:
+            st.session_state["pending_invites"] = list(client().get("/invites/mine"))
+        except ApiError:
+            st.session_state["pending_invites"] = []  # o aviso é um atalho: não trava o app
+    return list(st.session_state["pending_invites"])
+
+
+def drop_pending(invite_id: int) -> None:
+    st.session_state["pending_invites"] = [
+        i for i in st.session_state.get("pending_invites", []) if i["id"] != invite_id
+    ]
+
+
+def pending_invite_banner(invite: dict[str, Any]) -> None:
+    with st.container(border=True):
+        who = invite["invited_by_name"] or "Alguém"
+        st.markdown(
+            f"**{who}** convidou você para o workspace **{invite['workspace_name']}** "
+            f"como **{ROLE_LABEL[invite['role']]}**."
+        )
+        accept_col, later_col = st.columns(2)
+        if accept_col.button(
+            "Aceitar convite", type="primary", width="stretch", key=f"invite-ok-{invite['id']}"
+        ):
+            try:
+                joined = client().post(f"/invites/{invite['id']}/accept")
+            except ApiError as exc:
+                st.error(exc.detail)
+                return
+            drop_pending(invite["id"])
+            switch_workspace(joined["id"], f"Você entrou no workspace {joined['name']}.")
+        if later_col.button("Agora não", width="stretch", key=f"invite-later-{invite['id']}"):
+            drop_pending(invite["id"])  # some nesta sessão; volta no próximo login
+            st.rerun()
+
+
 def invite_banner() -> None:
     """Convite aberto pelo link: mostra para onde leva e deixa aceitar."""
     token = st.session_state.get("invite_token")
     if not token:
+        for invite in pending_invites():
+            pending_invite_banner(invite)
         return
     api = client()
     with st.container(border=True):
@@ -393,8 +440,8 @@ def login_body() -> None:
     if st.session_state.get("invite_token"):
         st.info(
             "Você recebeu um convite para um workspace. Entre (ou crie a conta) com o e-mail "
-            "que recebeu o convite para aceitar. Se entrar com o Google, abra o link do "
-            "convite de novo depois de entrar."
+            "que recebeu o convite para aceitar. Com o Google, o convite aparece sozinho "
+            "depois de entrar."
         )
     with st.container(border=True):
         st.markdown("**Quer só conhecer?** Entre na conta demo, sem cadastro.")

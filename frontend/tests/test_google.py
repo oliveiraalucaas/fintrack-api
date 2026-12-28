@@ -148,3 +148,63 @@ def test_logout_after_password_login_does_not_touch_google(fake_api: FakeApi, go
 
     assert google.calls.logout == 0
     assert "token" not in app.session_state
+
+
+PENDING = {
+    "id": 7,
+    "workspace_name": "Casa",
+    "role": "editor",
+    "invited_by_name": "Ana Souza",
+    "expires_at": "2027-01-02T12:00:00Z",
+}
+
+
+def back_from_google(fake_api: FakeApi, google: Any) -> AppTest:
+    google_route(fake_api)
+    google.user.is_logged_in = True
+    google.user.tokens = {"id": "id-token-do-google"}
+    return run(app_with_google())
+
+
+def invite_text(app: AppTest) -> list[str]:
+    return [m.value for m in app.markdown if "convidou você" in m.value]
+
+
+def test_invite_shows_up_after_google_without_the_link(fake_api: FakeApi, google: Any) -> None:
+    # o Google volta numa sessão nova, sem o ?convite=: o convite vem pelo e-mail
+    fake_api.routes[("GET", "/invites/mine")] = [PENDING]
+    fake_api.routes[("POST", "/invites/7/accept")] = {
+        "id": 2,
+        "name": "Casa",
+        "role": "editor",
+        "is_default": False,
+    }
+    app = back_from_google(fake_api, google)
+
+    [text] = invite_text(app)
+    assert text.startswith("**Ana Souza** convidou você para o workspace **Casa** como")
+
+    run(app.button(key="invite-ok-7").click())
+
+    assert any(c[:2] == ("POST", "/invites/7/accept") for c in fake_api.calls)
+    assert "Você entrou no workspace Casa." in [m.value for m in app.success]
+    assert invite_text(app) == []
+    assert len([c for c in fake_api.calls if c[1] == "/invites/mine"]) == 1  # uma vez só
+
+
+def test_invite_found_by_email_can_wait(fake_api: FakeApi, google: Any) -> None:
+    fake_api.routes[("GET", "/invites/mine")] = [PENDING]
+    app = back_from_google(fake_api, google)
+
+    run(app.button(key="invite-later-7").click())
+
+    assert invite_text(app) == []
+    assert not any(c[1] == "/invites/7/accept" for c in fake_api.calls)
+
+
+def test_no_invite_banner_when_the_api_fails(fake_api: FakeApi, google: Any) -> None:
+    fake_api.routes[("GET", "/invites/mine")] = httpx.Response(500, json={"detail": "falhou"})
+    app = back_from_google(fake_api, google)
+
+    assert invite_text(app) == []
+    assert app.header[0].value == "Hoje"
