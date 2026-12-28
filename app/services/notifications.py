@@ -6,6 +6,7 @@ seguinte (só o que foi enviado é registrado).
 """
 
 import datetime as dt
+import logging
 from dataclasses import dataclass, field
 from decimal import Decimal
 from html import escape
@@ -26,6 +27,7 @@ from app.models.workspace import Workspace, WorkspaceMember
 from app.services import budgets
 from app.services.email import Email, EmailError, EmailSender
 
+logger = logging.getLogger(__name__)
 TIMEZONE = ZoneInfo("America/Sao_Paulo")
 DAYS_AHEAD_RANGE = range(1, 8)
 # contas atrasadas há mais tempo que isso não entram (uma planilha antiga importada não
@@ -328,7 +330,8 @@ def run(db: Session, sender: EmailSender, now: dt.datetime) -> RunResult:
             continue
         try:
             sender.send(render(user, digest, today))
-        except EmailError:
+        except EmailError as exc:
+            logger.warning("resumo diário do usuário %s falhou: %s", user.id, exc)
             result.failed += 1  # nada registrado: tenta de novo na próxima rodada
             continue
         mark_sent(db, user.id, digest)

@@ -55,8 +55,9 @@ def test_provider_refusal_becomes_email_error(monkeypatch: pytest.MonkeyPatch) -
         raise urllib.error.HTTPError(request.full_url, 403, "Forbidden", {}, body)  # type: ignore[arg-type]
 
     monkeypatch.setattr("urllib.request.urlopen", refuse)
-    with pytest.raises(EmailError, match=r"403: .*own email"):
+    with pytest.raises(EmailError, match=r"403: .*own email") as error:
         ResendSender(api_key="re_teste", sender="x").send(MESSAGE)
+    assert error.value.status == 403
 
 
 def test_network_error_becomes_email_error(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -64,5 +65,6 @@ def test_network_error_becomes_email_error(monkeypatch: pytest.MonkeyPatch) -> N
         raise urllib.error.URLError("sem rede")
 
     monkeypatch.setattr("urllib.request.urlopen", offline)
-    with pytest.raises(EmailError, match="não deu para falar com o Resend"):
+    with pytest.raises(EmailError, match="não deu para falar com o Resend") as error:
         ResendSender(api_key="re_teste", sender="x").send(MESSAGE)
+    assert error.value.status is None

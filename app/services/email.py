@@ -19,7 +19,14 @@ class Email:
 
 
 class EmailError(Exception):
-    """O provedor recusou ou não respondeu: o aviso fica para a próxima rodada."""
+    """O provedor recusou ou não respondeu: o aviso fica para a próxima rodada.
+
+    `status` é o código HTTP do provedor (None quando nem deu para falar com ele).
+    """
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 class EmailSender(Protocol):
@@ -58,6 +65,6 @@ class ResendSender:
         except urllib.error.HTTPError as exc:
             # a mensagem do Resend não traz a chave; o corpo explica o motivo (ex.: domínio)
             detail = exc.read().decode(errors="replace")[:300]
-            raise EmailError(f"o Resend respondeu {exc.code}: {detail}") from exc
+            raise EmailError(f"o Resend respondeu {exc.code}: {detail}", exc.code) from exc
         except (urllib.error.URLError, TimeoutError) as exc:
             raise EmailError(f"não deu para falar com o Resend: {exc}") from exc
