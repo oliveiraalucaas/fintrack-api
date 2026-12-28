@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse
 
 router = APIRouter(include_in_schema=False)
 
-UPDATED_AT = "23 de dezembro de 2026"
+UPDATED_AT = "28 de dezembro de 2026"
 APP_URL = "https://lom-fintrack-api.streamlit.app"
 REPO_URL = "https://github.com/oliveiraalucaas/fintrack-api"
 
@@ -67,11 +67,15 @@ editor ou leitor) e quem lançou cada transação, lançamento do planejamento e
 convidar alguém, guardamos o e-mail convidado e o papel do convite até ele ser aceito,
 cancelado ou expirar (7 dias). O link do convite não fica guardado, só uma impressão digital
 (hash) dele.</p>
+<p>Se você ligar os <strong>avisos por e-mail</strong> (em Configurações &gt; Minha conta,
+começam desligados), guardamos essa escolha, com quantos dias de antecedência avisar, e um
+registro de quais contas e metas já foram avisadas, para não repetir o aviso.</p>
 
 <h2>Como usamos os dados</h2>
 <ul>
 <li>para identificar você e manter a sua sessão;</li>
 <li>para mostrar os seus relatórios, orçamentos e o planejamento do mês;</li>
+<li>para mandar o resumo diário por e-mail, se você ligar os avisos;</li>
 <li>para limitar tentativas de login e evitar abuso (veja abaixo).</li>
 </ul>
 <p>Os dados não são vendidos, não são compartilhados com terceiros para outros fins e não
@@ -99,6 +103,9 @@ também em São Paulo. A interface roda no Streamlit Community Cloud, que pode p
 dados fora do Brasil. Esses serviços tratam os dados só para manter o app funcionando e
 podem registrar dados técnicos de acesso (como IP e horário) conforme as próprias
 políticas.</p>
+<p>Os avisos por e-mail são enviados pelo <a href="https://resend.com">Resend</a>, que recebe
+o seu e-mail, o seu nome e o conteúdo do aviso (descrição e valor das contas e metas) só para
+fazer a entrega. Todo e-mail tem um link para parar de receber.</p>
 
 <h2>Cookies</h2>
 <p>Usamos só o necessário para o login funcionar: ao entrar com o Google, a interface guarda

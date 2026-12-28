@@ -44,6 +44,19 @@ class Settings(BaseSettings):
     # usando um deles vê os totais gerais em GET /admin/stats (só contagens).
     admin_emails: str = ""
 
+    # Resumo diário por e-mail (Resend). Sem a chave, nada é enviado.
+    resend_api_key: str | None = None
+    # Sem domínio próprio, o Resend só envia do remetente de testes dele.
+    email_from: str = "FinTrack <onboarding@resend.dev>"
+    # Se tiver e-mails (separados por vírgula), só eles recebem: sem domínio próprio, o
+    # Resend só entrega para o e-mail da própria conta, então o portfólio envia só para ele.
+    email_allowlist: str = ""
+    # Segredo que a Vercel Cron manda em "Authorization: Bearer"; sem ele, a rota fica fechada.
+    cron_secret: str | None = None
+    # Endereços públicos usados nos links do e-mail.
+    public_api_url: str = "https://fintrack-api-psi.vercel.app"
+    public_app_url: str = "https://lom-fintrack-api.streamlit.app"
+
     rate_limit_enabled: bool = True
     # Atrás de um proxy confiável (Vercel), o IP real do cliente vem no X-Forwarded-For.
     # Fora dele o cabeçalho pode ser forjado, então só é lido quando isto (ou VERCEL) é true.
@@ -61,6 +74,10 @@ class Settings(BaseSettings):
     @property
     def admin_email_set(self) -> frozenset[str]:
         return frozenset(e.strip().lower() for e in self.admin_emails.split(",") if e.strip())
+
+    @property
+    def email_allowlist_set(self) -> frozenset[str]:
+        return frozenset(e.strip().lower() for e in self.email_allowlist.split(",") if e.strip())
 
     @model_validator(mode="after")
     def _require_real_secret_in_production(self) -> "Settings":

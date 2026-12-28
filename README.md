@@ -30,6 +30,7 @@ API REST de finanças pessoais em **Python + FastAPI**. Você importa o extrato 
   - **Demo compartilhado**: a conta demo é editora da "Casa", com conta conjunta, gastos lançados pelas duas pessoas e o salário de cada uma. Como ela é pública, não cria, altera nem sai de workspaces e não participa de convites (403), para um visitante não estragar o demo dos outros
 - **Exclusão de conta** (`DELETE /users/me`): apaga a conta e os workspaces de que ela é dona, com todos os dados em cascata, além do contador de login por e-mail. Quem é dono de um workspace com outros membros precisa transferir a posse antes (409), e a conta demo é protegida. [Política de privacidade](https://fintrack-api-psi.vercel.app/privacidade) e [termos de uso](https://fintrack-api-psi.vercel.app/termos) servidos pela própria API
 - **Painel da administração do sistema** (`GET /admin/stats`): totais gerais (contas, contas novas, workspaces, compartilhados, lançamentos, transações e importações), sem a demo pública e sem nenhum nome, e-mail ou valor. Liberado para quem entra com o **Google** usando um e-mail de `ADMIN_EMAILS`; na interface, aparece a página **Admin**
+- **Resumo diário por e-mail** (`/users/me/notifications`): quem liga os avisos recebe, por volta das 8h, as contas que vencem nos próximos dias (1 a 7, padrão 3), as atrasadas e as metas estouradas, de todos os seus workspaces. A **Vercel Cron** chama `GET /cron/notifications` uma vez por dia com `CRON_SECRET`; cada aviso fica registrado, então nada se repete, e um envio que falhou volta no dia seguinte. O envio é pelo **Resend**, com link de "parar de receber" (pede confirmação, e o descadastro de um clique do Gmail funciona) e um botão de e-mail de teste. Como o projeto é de portfólio e não tem domínio próprio, o envio fica restrito a `EMAIL_ALLOWLIST`
 - **Rate limiting**: login (10/min por IP e 30 a cada 15 min por e-mail), cadastro (5/h por IP) e importação (30/h por usuário), com resposta 429 e `Retry-After`
 - **Contas e transações**: CRUD com saldo calculado, filtros (período, conta, categoria, receita/despesa, busca) e paginação
 - **Importação de extratos**:
@@ -165,6 +166,8 @@ tests/                # pytest num Postgres real
 | Administração do sistema: e-mail em `ADMIN_EMAILS` **e** conta ligada ao Google; só contagens | O cadastro com senha não confirma o e-mail, então alguém poderia criar a conta com o e-mail da administração antes dela; e um painel de totais não precisa ver o conteúdo de ninguém |
 | Ao ligar uma conta com senha ao Google, a senha e os tokens antigos deixam de valer | O cadastro com senha não confirma o e-mail: quem criou a conta antes pode não ser o dono do e-mail (ataque de *pre-account hijacking*) |
 | `CHECK` no banco: toda conta tem senha ou Google | Nenhuma conta fica sem jeito de entrar |
+| Resumo diário com registro do que já foi avisado (`notification_logs`, único por pessoa, item e vencimento) | A Cron pode rodar de novo sem repetir e-mail, e uma conta adiada volta a ser avisada |
+| O link de descadastro pede confirmação; só o `POST` desliga | Leitores de e-mail abrem os links para checar segurança e descadastrariam a pessoa sem querer |
 | Os dados pertencem ao **workspace**, não ao usuário; quem lançou fica em `created_by_id` com `SET NULL` | Um casal divide o mesmo ambiente, e se uma pessoa excluir a conta o que ela lançou no workspace do outro continua lá |
 | Papel checado numa dependência do FastAPI (`EditorWorkspace`), e um teste percorre **todas** as rotas de escrita do OpenAPI como leitor | Uma rota nova que esquecer a checagem quebra o CI |
 | Workspace de outra pessoa: 404, não 403 | Quem não é membro nem fica sabendo que o workspace existe |
@@ -242,6 +245,11 @@ Os previews estão desativados (`ignoreCommand` em `vercel.json`): a validação
 | `GOOGLE_CLIENT_ID` | Client ID do OAuth do Google, o mesmo da interface. Sem ele, `POST /auth/google` responde 503 |
 | `DEMO_EMAIL` | E-mail da conta demo, criada pelo seed e protegida contra exclusão (padrão: demo@fintrack.dev) |
 | `ADMIN_EMAILS` | E-mails da administração do sistema, separados por vírgula: quem entra com o Google usando um deles vê os totais em `GET /admin/stats` e a página Admin (padrão: vazio, ninguém) |
+| `RESEND_API_KEY` | Chave do Resend para o resumo diário. Sem ela, nada é enviado e o botão de teste fica desligado |
+| `EMAIL_FROM` | Remetente (padrão: `FinTrack <onboarding@resend.dev>`, o de testes do Resend, que só entrega para o e-mail da conta Resend) |
+| `EMAIL_ALLOWLIST` | Se tiver e-mails (separados por vírgula), só eles recebem (padrão: vazio, todos que ligarem os avisos) |
+| `CRON_SECRET` | Segredo que a Vercel Cron manda em `Authorization: Bearer`; sem ele, `GET /cron/notifications` fica fechado |
+| `PUBLIC_API_URL` / `PUBLIC_APP_URL` | Endereços usados nos links do e-mail (padrão: os de produção) |
 
 ## Roadmap
 
@@ -272,6 +280,8 @@ Os previews estão desativados (`ignoreCommand` em `vercel.json`): a validação
 - [x] Painel da administração do sistema, só com totais
 - [x] Repaginação da interface (tema próprio, gráficos ECharts, edição na própria tela e primeiros passos)
 - [x] Fluxo com menos idas e vindas: tela Hoje, botão Adicionar único, mês global, importação que termina o trabalho, Painel clicável e guia Como usar
+- [x] Resumo diário por e-mail (contas a vencer, atrasadas e metas estouradas)
+- [ ] Resumo também pelo WhatsApp (API oficial da Meta)
 
 ## Licença
 

@@ -3,6 +3,12 @@
   "regions": [
     "gru1"
   ],
+  "crons": [
+    {
+      "path": "/cron/notifications",
+      "schedule": "0 11 * * *"
+    }
+  ],
   "ignoreCommand": "bash scripts/vercel-ignore-build.sh",
   "functions": {
     "app/main.py": {

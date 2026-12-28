@@ -802,3 +802,60 @@ def test_help_steps_go_to_the_right_place(
     assert app.header[0].value == header
     for key, value in state.items():
         assert app.session_state[key] == value
+
+
+def my_account(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest], **settings: Any
+) -> AppTest:
+    current = dict(fake_api.routes[("GET", "/users/me/notifications")])
+    fake_api.routes[("GET", "/users/me/notifications")] = {**current, **settings}
+    app = logged_in(AppTest.from_file(APP))
+    app.session_state["user"] = {"id": 2, "email": "ana@example.com", "full_name": "Ana"}
+    return open_page(run(app), "Minha conta")
+
+
+def test_email_notifications_are_turned_on(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    fake_api.routes[("PUT", "/users/me/notifications")] = {}
+    app = my_account(fake_api, logged_in)
+
+    next(t for t in app.toggle if t.label == "Receber o resumo diário").set_value(True)
+    next(n for n in app.number_input if n.label.startswith("Avisar das contas")).set_value(5)
+    run(next(b for b in app.button if b.label == "Salvar avisos").click())
+
+    put = next(c for c in fake_api.calls if c[:2] == ("PUT", "/users/me/notifications"))
+    assert put[2]["json"] == {"email_enabled": True, "days_ahead": 5}
+    assert app.success[0].value == "Avisos ligados."
+
+
+def test_test_email_is_sent(fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]) -> None:
+    fake_api.routes[("POST", "/users/me/notifications/test")] = {
+        "to": "ana@example.com",
+        "bills": 2,
+        "budgets": 1,
+    }
+    app = my_account(fake_api, logged_in)
+
+    run(next(b for b in app.button if b.label == "Mandar um e-mail de teste").click())
+
+    assert "Enviado para ana@example.com: 2 conta(s) e 1 meta(s)" in app.success[0].value
+
+
+def test_test_email_is_off_outside_the_allowlist(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    app = my_account(fake_api, logged_in, can_receive=False)
+
+    assert next(b for b in app.button if b.label == "Mandar um e-mail de teste").disabled
+    assert any("modo de teste" in i.value for i in app.info)
+
+
+def test_demo_has_no_email_settings(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    app = open_page(run(logged_in(AppTest.from_file(APP))), "Minha conta")
+
+    assert any("não recebe avisos" in c.value for c in app.caption)
+    assert not any(t.label == "Receber o resumo diário" for t in app.toggle)
+    assert not any(c[1] == "/users/me/notifications" for c in fake_api.calls)
