@@ -10,6 +10,7 @@ from app.api.routes import (
     health,
     imports,
     legal,
+    notifications,
     planning,
     reports,
     rules,
@@ -66,6 +67,7 @@ def create_app() -> FastAPI:
         planning,
         legal,
         admin,
+        notifications,
     ):
         app.include_router(module.router)
     app.include_router(workspaces.invites_router)

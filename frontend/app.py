@@ -2380,9 +2380,61 @@ def account_section(user: dict[str, Any]) -> None:
             if via_google:
                 st.logout()  # apaga também o cookie do Google, senão entraria de novo
             st.rerun()
+    notifications_section()
     st.caption(f"[Documentação da API]({api_url()}/docs) · {legal_links()}")
     # longe do "Sair", numa seção própria: apagar a conta não é um clique por engano
     delete_account_section(user)
+
+
+def notifications_section() -> None:
+    """Resumo diário por e-mail: contas a vencer, atrasadas e metas estouradas."""
+    with st.card("Avisos por e-mail", icon=":material/notifications:"):
+        if is_demo():
+            st.caption("A conta demo é pública e não recebe avisos por e-mail.")
+            return
+        api = client()
+        current = call(api.get, "/users/me/notifications")
+        st.caption(
+            "Um resumo por volta das 8h, só nos dias em que há conta a vencer, conta "
+            f"atrasada ou meta estourada. Vai para **{current['email']}**."
+        )
+        if not current["can_receive"]:
+            st.info(
+                "Por enquanto o envio está em modo de teste (projeto de portfólio): só o "
+                "e-mail do dono do projeto recebe. A preferência fica salva mesmo assim.",
+                icon=":material/science:",
+            )
+        with st.form("notifications"):
+            enabled = st.toggle("Receber o resumo diário", value=current["email_enabled"])
+            days = st.number_input(
+                "Avisar das contas com quantos dias de antecedência",
+                min_value=1,
+                max_value=7,
+                value=int(current["days_ahead"]),
+                step=1,
+            )
+            if st.form_submit_button("Salvar avisos", type="primary"):
+                call(
+                    api.put,
+                    "/users/me/notifications",
+                    {"email_enabled": enabled, "days_ahead": int(days)},
+                )
+                st.session_state["notice"] = "Avisos ligados." if enabled else "Avisos desligados."
+                st.rerun()
+        ready = current["sending_configured"] and current["can_receive"]
+        if not current["sending_configured"]:
+            st.caption("O envio de e-mail ainda não foi ligado no servidor.")
+        if st.button(
+            "Mandar um e-mail de teste",
+            icon=":material/send:",
+            disabled=not ready,
+            help="Manda agora o resumo com tudo o que está pendente, sem contar como aviso",
+        ):
+            result = call(api.post, "/users/me/notifications/test")
+            st.success(
+                f"Enviado para {result['to']}: {result['bills']} conta(s) e "
+                f"{result['budgets']} meta(s). Olhe também a caixa de spam."
+            )
 
 
 def members_section() -> None:

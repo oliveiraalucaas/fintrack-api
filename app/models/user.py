@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, String
+from sqlalchemy import Boolean, CheckConstraint, DateTime, SmallInteger, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, TimestampMixin
@@ -25,3 +25,7 @@ class User(TimestampMixin, Base):
     # tokens emitidos antes deste instante são recusados (ex.: ao ligar a conta ao Google)
     tokens_valid_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    # resumo diário por e-mail: só para quem ligar (começa desligado)
+    notify_email: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # com quantos dias de antecedência avisar das contas a vencer
+    notify_days_ahead: Mapped[int] = mapped_column(SmallInteger, default=3, server_default="3")
