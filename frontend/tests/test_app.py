@@ -404,9 +404,51 @@ def test_first_steps_show_what_is_missing(
     app.session_state["user"] = {"id": 2, "email": "ana@example.com", "full_name": "Ana"}
     run(app)
 
-    text = " ".join(m.value for m in app.markdown)
-    assert "**Crie uma conta**" in text
-    assert "**Dê um limite por mês a uma categoria**" in text
+    labels = [b.label for b in app.button]
+    assert "**Crie uma conta**" in labels
+    assert "**Dê um limite por mês a uma categoria**" in labels
+
+
+@pytest.mark.parametrize(
+    ("step", "header", "state"),
+    [
+        ("first-step-1", "Configurações", {"secao": "cadastros"}),
+        ("first-step-2", "Transações", {"aba": "importar"}),
+        ("first-step-3", "Painel", {}),
+    ],
+)
+def test_first_steps_open_where_each_one_is_done(
+    fake_api: FakeApi,
+    logged_in: Callable[[AppTest], AppTest],
+    step: str,
+    header: str,
+    state: dict[str, Any],
+) -> None:
+    fake_api.routes[("GET", "/accounts")] = []
+    fake_api.routes[("GET", "/budgets")] = []
+    app = logged_in(AppTest.from_file(APP))
+    app.session_state["user"] = {"id": 2, "email": "ana@example.com", "full_name": "Ana"}
+    app = run(app)
+
+    app = run(app.button(key=step).click())
+
+    assert app.header[0].value == header
+    for key, value in state.items():
+        assert app.session_state[key] == value
+
+
+def test_done_steps_are_not_buttons(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    fake_api.routes[("GET", "/budgets")] = []  # tem conta e transações; falta a meta
+    app = logged_in(AppTest.from_file(APP))
+    app.session_state["user"] = {"id": 2, "email": "ana@example.com", "full_name": "Ana"}
+    app = run(app)
+
+    assert any("~~Crie uma conta~~" in m.value for m in app.markdown)
+    assert [b.label for b in app.button if b.key and b.key.startswith("first-step")] == [
+        "**Dê um limite por mês a uma categoria**"
+    ]
 
 
 def test_demo_gets_no_first_steps(

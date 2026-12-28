@@ -723,18 +723,45 @@ def first_steps() -> bool:
     if has_account and has_transactions and has_budget:
         return False
     with st.card("Primeiros passos", icon=":material/checklist:"):
+        # (feito, o que fazer, onde fica, página e estado que ela lê ao abrir)
         steps = [
-            (has_account, "Crie uma conta", "Configurações > Contas e categorias"),
+            (
+                has_account,
+                "Crie uma conta",
+                "Configurações > Contas e categorias",
+                "configuracoes",
+                {"secao": "cadastros"},
+            ),
             (
                 has_transactions,
                 "Importe um extrato ou lance uma transação",
                 "Transações > Importar extrato",
+                "transacoes",
+                {"aba": "importar"},
             ),
-            (has_budget, "Dê um limite por mês a uma categoria", "Painel > botão Metas"),
+            (
+                has_budget,
+                "Dê um limite por mês a uma categoria",
+                "Painel > botão Metas",
+                "painel",
+                {},
+            ),
         ]
-        for done, what, where in steps:
-            icon = ":material/check_circle:" if done else ":material/radio_button_unchecked:"
-            st.markdown(f"{icon} {'~~' + what + '~~' if done else f'**{what}**'} · {where}")
+        for number, (done, what, where, path, state) in enumerate(steps, start=1):
+            if done:
+                st.markdown(f":material/check_circle: ~~{what}~~ · {where}")
+                continue
+            # o nome do passo é o próprio botão: no primeiro acesso, um clique leva até lá
+            row = st.container(horizontal=True, vertical_alignment="center", gap="xsmall")
+            if row.button(
+                f"**{what}**",
+                icon=":material/radio_button_unchecked:",
+                type="tertiary",
+                key=f"first-step-{number}",
+                help=f"Abrir {where}",
+            ):
+                go_to(path, state)
+            row.caption(where)
     return True
 
 
