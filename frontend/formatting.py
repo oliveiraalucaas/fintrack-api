@@ -93,3 +93,13 @@ def bills_due(
         if e.get("status") == "pending" and dt.date.fromisoformat(str(e["due_date"])) <= limit
     ]
     return sorted(due, key=lambda e: str(e["due_date"]))
+
+
+def format_phone(digits: str | None) -> str:
+    """'5511999990000' vira '(11) 99999-0000'; números de fora ficam com '+'."""
+    if not digits:
+        return ""
+    if digits.startswith("55") and len(digits) in (12, 13):
+        local = digits[4:]
+        return f"({digits[2:4]}) {local[:-4]}-{local[-4:]}"
+    return f"+{digits}"

@@ -67,15 +67,17 @@ editor ou leitor) e quem lançou cada transação, lançamento do planejamento e
 convidar alguém, guardamos o e-mail convidado e o papel do convite até ele ser aceito,
 cancelado ou expirar (7 dias). O link do convite não fica guardado, só uma impressão digital
 (hash) dele.</p>
-<p>Se você ligar os <strong>avisos por e-mail</strong> (em Configurações &gt; Minha conta,
-começam desligados), guardamos essa escolha, com quantos dias de antecedência avisar, e um
-registro de quais contas e metas já foram avisadas, para não repetir o aviso.</p>
+<p>Se você ligar os <strong>avisos</strong> por e-mail ou pelo WhatsApp (em Configurações
+&gt; Minha conta, começam desligados), guardamos essa escolha, com quantos dias de
+antecedência avisar, o seu número de WhatsApp, se você informar, e um registro de quais
+contas e metas já foram avisadas em cada canal, para não repetir o aviso. Excluir a conta
+apaga tudo isso.</p>
 
 <h2>Como usamos os dados</h2>
 <ul>
 <li>para identificar você e manter a sua sessão;</li>
 <li>para mostrar os seus relatórios, orçamentos e o planejamento do mês;</li>
-<li>para mandar o resumo diário por e-mail, se você ligar os avisos;</li>
+<li>para mandar o resumo diário por e-mail ou pelo WhatsApp, se você ligar os avisos;</li>
 <li>para limitar tentativas de login e evitar abuso (veja abaixo).</li>
 </ul>
 <p>Os dados não são vendidos, não são compartilhados com terceiros para outros fins e não
@@ -106,6 +108,9 @@ políticas.</p>
 <p>Os avisos por e-mail são enviados pelo <a href="https://resend.com">Resend</a>, que recebe
 o seu e-mail, o seu nome e o conteúdo do aviso (descrição e valor das contas e metas) só para
 fazer a entrega. Todo e-mail tem um link para parar de receber.</p>
+<p>Os avisos pelo WhatsApp são enviados pela <a href="https://www.whatsapp.com/legal/business-policy">plataforma
+WhatsApp Business da Meta</a>, que recebe o seu número, o seu primeiro nome e o resumo do
+aviso só para fazer a entrega. Para parar, desligue em Configurações &gt; Minha conta.</p>
 
 <h2>Cookies</h2>
 <p>Usamos só o necessário para o login funcionar: ao entrar com o Google, a interface guarda

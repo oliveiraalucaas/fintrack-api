@@ -29,3 +29,6 @@ class User(TimestampMixin, Base):
     notify_email: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     # com quantos dias de antecedência avisar das contas a vencer
     notify_days_ahead: Mapped[int] = mapped_column(SmallInteger, default=3, server_default="3")
+    # resumo diário pelo WhatsApp: número só com dígitos, com o código do país (5511...)
+    notify_whatsapp: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    whatsapp_number: Mapped[str | None] = mapped_column(String(15))
