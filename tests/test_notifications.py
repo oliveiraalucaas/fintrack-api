@@ -26,10 +26,11 @@ class FakeSender:
     def __init__(self) -> None:
         self.sent: list[Email] = []
         self.fail = False
+        self.status: int | None = 403
 
     def send(self, email: Email) -> None:
         if self.fail:
-            raise EmailError("recusado")
+            raise EmailError("recusado", self.status)
         self.sent.append(email)
 
 
@@ -319,11 +320,28 @@ def test_test_email_without_anything_pending(
     assert "Nada pendente por enquanto." in sender.sent[0].text
 
 
-def test_test_email_reports_provider_errors(
-    client: TestClient, ana: User, sender: FakeSender
+@pytest.mark.parametrize(
+    ("provider_status", "says"),
+    [
+        (403, "mesmo da conta Resend"),
+        (429, "tente de novo em um minuto"),
+        (None, "não deu para falar com o provedor"),
+        (422, "código 422"),
+    ],
+)
+def test_test_email_explains_provider_errors(
+    client: TestClient,
+    ana: User,
+    sender: FakeSender,
+    caplog: pytest.LogCaptureFixture,
+    provider_status: int | None,
+    says: str,
 ) -> None:
-    sender.fail = True
-    assert client.post("/users/me/notifications/test", headers=h(ana)).status_code == 502
+    sender.fail, sender.status = True, provider_status
+    response = client.post("/users/me/notifications/test", headers=h(ana))
+    assert response.status_code == 502
+    assert says in response.json()["detail"]
+    assert "recusado" in caplog.text  # o motivo do provedor fica no log
 
 
 def test_test_email_needs_a_provider(client: TestClient, ana: User) -> None:

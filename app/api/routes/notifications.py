@@ -1,6 +1,7 @@
 """Resumo diário por e-mail: preferências, e-mail de teste, descadastro e a rodada da Cron."""
 
 import hmac
+import logging
 from dataclasses import asdict
 from html import escape
 from typing import Annotated
@@ -21,6 +22,7 @@ from app.services import rate_limit as rate_limits
 from app.services.email import EmailError, EmailSender, ResendSender
 
 router = APIRouter(tags=["notificações"])
+logger = logging.getLogger(__name__)
 
 DEMO_NOTIFICATIONS = "a conta demo é pública e não recebe avisos por e-mail"
 
@@ -31,6 +33,20 @@ def get_email_sender() -> EmailSender | None:
     if not settings.resend_api_key:
         return None
     return ResendSender(api_key=settings.resend_api_key, sender=settings.email_from)
+
+
+def provider_error(exc: EmailError) -> str:
+    """O motivo do provedor em palavras de gente (o detalhe técnico vai para o log)."""
+    if exc.status == 429:
+        return "o provedor de e-mail recebeu pedidos demais agora; tente de novo em um minuto"
+    if exc.status in (401, 403):
+        return (
+            "o provedor de e-mail recusou o envio: confira a chave do Resend e se este e-mail "
+            "é o mesmo da conta Resend (sem domínio próprio, ele só entrega para esse e-mail)"
+        )
+    if exc.status is None:
+        return "não deu para falar com o provedor de e-mail; tente de novo daqui a pouco"
+    return f"o provedor de e-mail recusou o envio (código {exc.status})"
 
 
 Sender = Annotated[EmailSender | None, Depends(get_email_sender)]
@@ -77,9 +93,8 @@ def send_test_email(db: DbSession, user: CurrentUser, sender: Sender, now: Now) 
     try:
         digest = notifications.send_test(db, user, sender, now)
     except EmailError as exc:
-        raise HTTPException(
-            status.HTTP_502_BAD_GATEWAY, "o provedor de e-mail recusou o envio"
-        ) from exc
+        logger.warning("e-mail de teste do usuário %s falhou: %s", user.id, exc)
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, provider_error(exc)) from exc
     return TestEmailResult(to=user.email, bills=len(digest.bills), budgets=len(digest.budgets))
 
 
