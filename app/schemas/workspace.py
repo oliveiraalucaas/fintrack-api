@@ -75,6 +75,16 @@ class InvitePreview(BaseModel):
     expires_at: datetime
 
 
+class PendingInvite(BaseModel):
+    """Convite esperando a conta logada, achado pelo e-mail (sem precisar do link)."""
+
+    id: int
+    workspace_name: str
+    role: WorkspaceRole
+    invited_by_name: str | None
+    expires_at: datetime
+
+
 class MemberRead(BaseModel):
     user_id: int
     full_name: str
