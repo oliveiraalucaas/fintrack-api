@@ -44,6 +44,7 @@ from formatting import (  # noqa: E402
     brl,
     brl_whole,
     due_text,
+    format_phone,
     month_before,
     month_options,
     month_range,
@@ -2387,25 +2388,33 @@ def account_section(user: dict[str, Any]) -> None:
 
 
 def notifications_section() -> None:
-    """Resumo diário por e-mail: contas a vencer, atrasadas e metas estouradas."""
-    with st.card("Avisos por e-mail", icon=":material/notifications:"):
+    """Resumo diário por e-mail e WhatsApp: contas a vencer, atrasadas e metas estouradas."""
+    with st.card("Avisos", icon=":material/notifications:"):
         if is_demo():
-            st.caption("A conta demo é pública e não recebe avisos por e-mail.")
+            st.caption("A conta demo é pública e não recebe avisos.")
             return
         api = client()
         current = call(api.get, "/users/me/notifications")
         st.caption(
             "Um resumo por volta das 8h, só nos dias em que há conta a vencer, conta "
-            f"atrasada ou meta estourada. Vai para **{current['email']}**."
+            "atrasada ou meta estourada, por e-mail, pelo WhatsApp ou pelos dois. O "
+            f"e-mail vai para **{current['email']}**."
         )
         if not current["can_receive"]:
             st.info(
                 "Por enquanto o envio está em modo de teste (projeto de portfólio): só o "
-                "e-mail do dono do projeto recebe. A preferência fica salva mesmo assim.",
+                "dono do projeto recebe. A preferência fica salva mesmo assim.",
                 icon=":material/science:",
             )
         with st.form("notifications"):
-            enabled = st.toggle("Receber o resumo diário", value=current["email_enabled"])
+            email = st.toggle("Receber por e-mail", value=current["email_enabled"])
+            whatsapp = st.toggle("Receber pelo WhatsApp", value=current["whatsapp_enabled"])
+            number = st.text_input(
+                "Número do WhatsApp, com DDD",
+                value=format_phone(current["whatsapp_number"]),
+                placeholder="(11) 99999-0000",
+                help="De fora do Brasil, comece com + e o código do país",
+            )
             days = st.number_input(
                 "Avisar das contas com quantos dias de antecedência",
                 min_value=1,
@@ -2417,23 +2426,47 @@ def notifications_section() -> None:
                 call(
                     api.put,
                     "/users/me/notifications",
-                    {"email_enabled": enabled, "days_ahead": int(days)},
+                    {
+                        "email_enabled": email,
+                        "days_ahead": int(days),
+                        "whatsapp_enabled": whatsapp,
+                        "whatsapp_number": number.strip() or None,
+                    },
                 )
-                st.session_state["notice"] = "Avisos ligados." if enabled else "Avisos desligados."
+                on = email or whatsapp
+                st.session_state["notice"] = "Avisos ligados." if on else "Avisos desligados."
                 st.rerun()
-        ready = current["sending_configured"] and current["can_receive"]
         if not current["sending_configured"]:
-            st.caption("O envio de e-mail ainda não foi ligado no servidor.")
-        if st.button(
+            st.caption("O envio por e-mail ainda não foi ligado no servidor.")
+        if not current["whatsapp_configured"]:
+            st.caption("O envio pelo WhatsApp ainda não foi ligado no servidor.")
+        row = st.container(horizontal=True)
+        if row.button(
             "Mandar um e-mail de teste",
             icon=":material/send:",
-            disabled=not ready,
+            disabled=not (current["sending_configured"] and current["can_receive"]),
             help="Manda agora o resumo com tudo o que está pendente, sem contar como aviso",
         ):
             result = call(api.post, "/users/me/notifications/test")
             st.success(
                 f"Enviado para {result['to']}: {result['bills']} conta(s) e "
                 f"{result['budgets']} meta(s). Olhe também a caixa de spam."
+            )
+        whatsapp_ready = (
+            current["whatsapp_configured"]
+            and current["can_receive"]
+            and bool(current["whatsapp_number"])
+        )
+        if row.button(
+            "Mandar um WhatsApp de teste",
+            icon=":material/chat:",
+            disabled=not whatsapp_ready,
+            help="Salve o número antes. Manda o resumo agora, sem contar como aviso",
+        ):
+            result = call(api.post, "/users/me/notifications/test/whatsapp")
+            st.success(
+                f"Enviado para {format_phone(result['to'])}: {result['bills']} conta(s) e "
+                f"{result['budgets']} meta(s)."
             )
 
 

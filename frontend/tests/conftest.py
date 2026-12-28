@@ -22,8 +22,11 @@ ROUTES: dict[tuple[str, str], Any] = {
         "email": "ana@example.com",
         "email_enabled": False,
         "days_ahead": 3,
+        "whatsapp_enabled": False,
+        "whatsapp_number": None,
         "can_receive": True,
         "sending_configured": True,
+        "whatsapp_configured": True,
     },
     ("GET", "/workspaces"): [
         {

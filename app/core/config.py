@@ -51,6 +51,14 @@ class Settings(BaseSettings):
     # Se tiver e-mails (separados por vírgula), só eles recebem: sem domínio próprio, o
     # Resend só entrega para o e-mail da própria conta, então o portfólio envia só para ele.
     email_allowlist: str = ""
+    # Resumo diário pelo WhatsApp (Cloud API da Meta). Sem o token e o ID do número, nada
+    # é enviado. O modelo de mensagem precisa estar aprovado na Meta; "hello_world" (o
+    # modelo pronto do número de teste) serve para conferir a ligação antes da aprovação.
+    whatsapp_token: str | None = None
+    whatsapp_phone_number_id: str | None = None
+    whatsapp_template: str = "fintrack_resumo"
+    whatsapp_template_lang: str = "pt_BR"
+    whatsapp_api_version: str = "v23.0"
     # Segredo que a Vercel Cron manda em "Authorization: Bearer"; sem ele, a rota fica fechada.
     cron_secret: str | None = None
     # Endereços públicos usados nos links do e-mail.

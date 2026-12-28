@@ -5,7 +5,7 @@ from typing import Any
 import api_client
 import httpx
 import pytest
-from formatting import month_before
+from formatting import format_phone, month_before
 from streamlit.testing.v1 import AppTest
 from streamlit.util import calc_hash
 
@@ -820,12 +820,17 @@ def test_email_notifications_are_turned_on(
     fake_api.routes[("PUT", "/users/me/notifications")] = {}
     app = my_account(fake_api, logged_in)
 
-    next(t for t in app.toggle if t.label == "Receber o resumo diário").set_value(True)
+    next(t for t in app.toggle if t.label == "Receber por e-mail").set_value(True)
     next(n for n in app.number_input if n.label.startswith("Avisar das contas")).set_value(5)
     run(next(b for b in app.button if b.label == "Salvar avisos").click())
 
     put = next(c for c in fake_api.calls if c[:2] == ("PUT", "/users/me/notifications"))
-    assert put[2]["json"] == {"email_enabled": True, "days_ahead": 5}
+    assert put[2]["json"] == {
+        "email_enabled": True,
+        "days_ahead": 5,
+        "whatsapp_enabled": False,
+        "whatsapp_number": None,
+    }
     assert app.success[0].value == "Avisos ligados."
 
 
@@ -851,11 +856,66 @@ def test_test_email_is_off_outside_the_allowlist(
     assert any("modo de teste" in i.value for i in app.info)
 
 
+def test_whatsapp_is_turned_on_with_the_number(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    fake_api.routes[("PUT", "/users/me/notifications")] = {}
+    app = my_account(fake_api, logged_in)
+
+    next(t for t in app.toggle if t.label == "Receber pelo WhatsApp").set_value(True)
+    next(t for t in app.text_input if t.label.startswith("Número do WhatsApp")).input(
+        " (11) 99999-0000 "
+    )
+    run(next(b for b in app.button if b.label == "Salvar avisos").click())
+
+    put = next(c for c in fake_api.calls if c[:2] == ("PUT", "/users/me/notifications"))
+    assert put[2]["json"]["whatsapp_enabled"] is True
+    assert put[2]["json"]["whatsapp_number"] == "(11) 99999-0000"
+    assert app.success[0].value == "Avisos ligados."
+
+
+def test_saved_number_is_shown_and_test_whatsapp_is_sent(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    fake_api.routes[("POST", "/users/me/notifications/test/whatsapp")] = {
+        "to": "5511999990000",
+        "bills": 1,
+        "budgets": 0,
+    }
+    app = my_account(fake_api, logged_in, whatsapp_enabled=True, whatsapp_number="5511999990000")
+
+    number = next(t for t in app.text_input if t.label.startswith("Número do WhatsApp"))
+    assert number.value == "(11) 99999-0000"
+    run(next(b for b in app.button if b.label == "Mandar um WhatsApp de teste").click())
+    assert "Enviado para (11) 99999-0000: 1 conta(s)" in app.success[0].value
+
+
+def test_test_whatsapp_needs_a_saved_number_and_the_server(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    app = my_account(fake_api, logged_in)
+    assert next(b for b in app.button if b.label == "Mandar um WhatsApp de teste").disabled
+
+    app = my_account(
+        fake_api, logged_in, whatsapp_number="5511999990000", whatsapp_configured=False
+    )
+    assert next(b for b in app.button if b.label == "Mandar um WhatsApp de teste").disabled
+    assert any("pelo WhatsApp ainda não" in c.value for c in app.caption)
+
+
+@pytest.mark.parametrize(
+    ("digits", "shown"),
+    [(None, ""), ("551133334444", "(11) 3333-4444"), ("14155550100", "+14155550100")],
+)
+def test_format_phone(digits: str | None, shown: str) -> None:
+    assert format_phone(digits) == shown
+
+
 def test_demo_has_no_email_settings(
     fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
 ) -> None:
     app = open_page(run(logged_in(AppTest.from_file(APP))), "Minha conta")
 
     assert any("não recebe avisos" in c.value for c in app.caption)
-    assert not any(t.label == "Receber o resumo diário" for t in app.toggle)
+    assert not any(t.label.startswith("Receber") for t in app.toggle)
     assert not any(c[1] == "/users/me/notifications" for c in fake_api.calls)

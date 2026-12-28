@@ -1,19 +1,20 @@
-"""Resumo diário por e-mail: contas a vencer, contas atrasadas e metas estouradas.
+"""Resumo diário por e-mail e WhatsApp: contas a vencer, contas atrasadas e metas estouradas.
 
 Roda uma vez por dia (Vercel Cron). Cada aviso é registrado em `notification_logs`, então
-rodar de novo no mesmo dia não manda nada repetido, e um e-mail que falhou volta na rodada
-seguinte (só o que foi enviado é registrado).
+rodar de novo no mesmo dia não manda nada repetido, e um envio que falhou volta na rodada
+seguinte (só o que foi enviado é registrado). Cada canal tem o seu registro.
 """
 
 import datetime as dt
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
 from html import escape
 from zoneinfo import ZoneInfo
 
 import jwt
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -26,6 +27,7 @@ from app.models.user import User
 from app.models.workspace import Workspace, WorkspaceMember
 from app.services import budgets
 from app.services.email import Email, EmailError, EmailSender
+from app.services.whatsapp import WhatsAppError, WhatsAppMessage, WhatsAppSender
 
 logger = logging.getLogger(__name__)
 TIMEZONE = ZoneInfo("America/Sao_Paulo")
@@ -34,6 +36,7 @@ DAYS_AHEAD_RANGE = range(1, 8)
 # viraria uma lista enorme de "atrasadas")
 LATE_LOOKBACK = dt.timedelta(days=30)
 UNSUBSCRIBE_TYPE = "unsubscribe"
+EMAIL, WHATSAPP = "email", "whatsapp"
 
 
 def local_today(now: dt.datetime) -> dt.date:
@@ -89,26 +92,34 @@ class Digest:
 
 
 @dataclass
-class RunResult:
-    checked: int = 0
+class ChannelResult:
     sent: int = 0
     nothing_new: int = 0
-    not_allowed: int = 0
     failed: int = 0
 
 
-def _already_sent(db: Session, user_id: int) -> set[tuple[str, int, str]]:
+@dataclass
+class RunResult:
+    checked: int = 0
+    not_allowed: int = 0
+    email: ChannelResult = field(default_factory=ChannelResult)
+    whatsapp: ChannelResult = field(default_factory=ChannelResult)
+
+
+def _already_sent(db: Session, user_id: int, channel: str) -> set[tuple[str, int, str]]:
     rows = db.execute(
         select(NotificationLog.kind, NotificationLog.ref_id, NotificationLog.ref_key).where(
-            NotificationLog.user_id == user_id
+            NotificationLog.user_id == user_id, NotificationLog.channel == channel
         )
     )
     return {(kind, ref_id, ref_key) for kind, ref_id, ref_key in rows}
 
 
-def build_digest(db: Session, user: User, today: dt.date, *, only_new: bool = True) -> Digest:
-    """O que avisar hoje, em todos os workspaces da pessoa. `only_new=False` mostra tudo,
-    mesmo o que já foi avisado (e-mail de teste)."""
+def build_digest(
+    db: Session, user: User, today: dt.date, *, channel: str = EMAIL, only_new: bool = True
+) -> Digest:
+    """O que avisar hoje, em todos os workspaces da pessoa, pelo canal. `only_new=False`
+    mostra tudo, mesmo o que já foi avisado (envio de teste)."""
     memberships = db.execute(
         select(Workspace.id, Workspace.name)
         .join(WorkspaceMember, WorkspaceMember.workspace_id == Workspace.id)
@@ -118,7 +129,7 @@ def build_digest(db: Session, user: User, today: dt.date, *, only_new: bool = Tr
     names = dict(memberships)
     if not names:
         return Digest()
-    sent = _already_sent(db, user.id) if only_new else set()
+    sent = _already_sent(db, user.id, channel) if only_new else set()
     digest = Digest()
 
     entries = db.scalars(
@@ -162,14 +173,20 @@ def build_digest(db: Session, user: User, today: dt.date, *, only_new: bool = Tr
     return digest
 
 
-def mark_sent(db: Session, user_id: int, digest: Digest) -> None:
+def mark_sent(db: Session, user_id: int, digest: Digest, channel: str = EMAIL) -> None:
     if digest.empty:
         return
     db.execute(
         insert(NotificationLog)
         .values(
             [
-                {"user_id": user_id, "kind": i.kind, "ref_id": i.id, "ref_key": i.ref_key}
+                {
+                    "user_id": user_id,
+                    "channel": channel,
+                    "kind": i.kind,
+                    "ref_id": i.id,
+                    "ref_key": i.ref_key,
+                }
                 for i in digest.items
             ]
         )
@@ -219,23 +236,28 @@ def user_from_unsubscribe_token(db: Session, token: str) -> User | None:
     return db.get(User, int(payload["sub"]))
 
 
+def headline(digest: Digest) -> str:
+    """'1 atrasada, 2 a vencer, 1 meta estourada' (ou 'nada pendente')."""
+    late = sum(b.late for b in digest.bills)
+    soon = len(digest.bills) - late
+    parts = []
+    if late:
+        parts.append(f"{late} atrasada{'s' if late > 1 else ''}")
+    if soon:
+        parts.append(f"{soon} a vencer")
+    if digest.budgets:
+        n = len(digest.budgets)
+        parts.append(f"{n} meta{'s' if n > 1 else ''} estourada{'s' if n > 1 else ''}")
+    return ", ".join(parts) if parts else "nada pendente"
+
+
 def render(user: User, digest: Digest, today: dt.date, *, test: bool = False) -> Email:
     settings = get_settings()
     unsubscribe = (
         f"{settings.public_api_url}/notifications/unsubscribe?token={unsubscribe_token(user.id)}"
     )
     app_url = f"{settings.public_app_url}/hoje"
-    late = [b for b in digest.bills if b.late]
-    soon = [b for b in digest.bills if not b.late]
-    parts = []
-    if late:
-        parts.append(f"{len(late)} atrasada{'s' if len(late) > 1 else ''}")
-    if soon:
-        parts.append(f"{len(soon)} a vencer")
-    if digest.budgets:
-        n = len(digest.budgets)
-        parts.append(f"{n} meta{'s' if n > 1 else ''} estourada{'s' if n > 1 else ''}")
-    subject = "FinTrack: " + (", ".join(parts) if parts else "nada pendente")
+    subject = "FinTrack: " + headline(digest)
     if test:
         subject = "[teste] " + subject
     show_workspace = len({i.workspace for i in digest.items}) > 1
@@ -304,6 +326,34 @@ def render(user: User, digest: Digest, today: dt.date, *, test: bool = False) ->
     )
 
 
+def render_whatsapp(
+    user: User, digest: Digest, today: dt.date, *, test: bool = False
+) -> WhatsAppMessage:
+    """As duas variáveis do modelo `fintrack_resumo`: o primeiro nome e o resumo numa linha
+    (a Meta não aceita quebra de linha dentro de uma variável)."""
+    show_workspace = len({i.workspace for i in digest.items}) > 1
+
+    def where(workspace: str) -> str:
+        return f", {workspace}" if show_workspace else ""
+
+    items = [
+        f"{b.description} {brl(b.amount)} ({_when(b, today)}{where(b.workspace)})"
+        for b in digest.bills
+    ] + [
+        f"meta {o.category} {brl(o.spent)} de {brl(o.limit)}{where(o.workspace)}"
+        for o in digest.budgets
+    ]
+    summary = headline(digest)
+    if items:
+        summary += ". " + "; ".join(items)
+    if test:
+        summary = "[teste] " + summary
+    if user.whatsapp_number is None:  # pragma: no cover - quem chama confere antes
+        raise ValueError("sem número de WhatsApp")
+    first_name = user.full_name.split()[0] if user.full_name.strip() else "tudo bem"
+    return WhatsAppMessage(to=user.whatsapp_number, params=(first_name, summary))
+
+
 def can_receive(user: User) -> bool:
     """A demo nunca recebe; com a lista de permitidos, só quem está nela."""
     allowlist = get_settings().email_allowlist_set
@@ -312,31 +362,84 @@ def can_receive(user: User) -> bool:
     return not allowlist or user.email.lower() in allowlist
 
 
-def run(db: Session, sender: EmailSender, now: dt.datetime) -> RunResult:
-    """Uma rodada do resumo diário para quem ligou os avisos."""
+def _deliver(
+    db: Session,
+    user: User,
+    today: dt.date,
+    channel: str,
+    send: Callable[[User, Digest], None],
+    result: ChannelResult,
+) -> None:
+    digest = build_digest(db, user, today, channel=channel)
+    if digest.empty:
+        result.nothing_new += 1
+        return
+    try:
+        send(user, digest)
+    except (EmailError, WhatsAppError) as exc:
+        logger.warning("resumo diário (%s) do usuário %s falhou: %s", channel, user.id, exc)
+        result.failed += 1  # nada registrado: tenta de novo na próxima rodada
+        return
+    mark_sent(db, user.id, digest, channel)
+    db.commit()
+    result.sent += 1
+
+
+def run(
+    db: Session,
+    now: dt.datetime,
+    *,
+    email: EmailSender | None,
+    whatsapp: WhatsAppSender | None,
+) -> RunResult:
+    """Uma rodada do resumo diário para quem ligou os avisos, em cada canal configurado."""
     today = local_today(now)
     result = RunResult()
+    # (canal, quem quer por ele, como enviar, onde contar)
+    channels: list[
+        tuple[str, Callable[[User], bool], Callable[[User, Digest], None], ChannelResult]
+    ] = []
+    if email is not None:
+        mail = email
+
+        def by_email(user: User, digest: Digest) -> None:
+            mail.send(render(user, digest, today))
+
+        channels.append((EMAIL, lambda u: u.notify_email, by_email, result.email))
+    if whatsapp is not None:
+        chat = whatsapp
+
+        def by_whatsapp(user: User, digest: Digest) -> None:
+            chat.send(render_whatsapp(user, digest, today))
+
+        channels.append(
+            (
+                WHATSAPP,
+                lambda u: u.notify_whatsapp and u.whatsapp_number is not None,
+                by_whatsapp,
+                result.whatsapp,
+            )
+        )
+    if not channels:
+        return result
     users = db.scalars(
-        select(User).where(User.notify_email.is_(True), User.is_active.is_(True)).order_by(User.id)
+        select(User)
+        .where(
+            or_(User.notify_email.is_(True), User.notify_whatsapp.is_(True)),
+            User.is_active.is_(True),
+        )
+        .order_by(User.id)
     ).all()
     for user in users:
+        wants = [c for c in channels if c[1](user)]
+        if not wants:
+            continue  # ligou só o canal que não está configurado
         result.checked += 1
         if not can_receive(user):
             result.not_allowed += 1
             continue
-        digest = build_digest(db, user, today)
-        if digest.empty:
-            result.nothing_new += 1
-            continue
-        try:
-            sender.send(render(user, digest, today))
-        except EmailError as exc:
-            logger.warning("resumo diário do usuário %s falhou: %s", user.id, exc)
-            result.failed += 1  # nada registrado: tenta de novo na próxima rodada
-            continue
-        mark_sent(db, user.id, digest)
-        db.commit()
-        result.sent += 1
+        for channel, _, send, counts in wants:
+            _deliver(db, user, today, channel, send, counts)
     return result
 
 
@@ -345,4 +448,12 @@ def send_test(db: Session, user: User, sender: EmailSender, now: dt.datetime) ->
     today = local_today(now)
     digest = build_digest(db, user, today, only_new=False)
     sender.send(render(user, digest, today, test=True))
+    return digest
+
+
+def send_test_whatsapp(db: Session, user: User, sender: WhatsAppSender, now: dt.datetime) -> Digest:
+    """O mesmo do e-mail de teste, pelo WhatsApp."""
+    today = local_today(now)
+    digest = build_digest(db, user, today, channel=WHATSAPP, only_new=False)
+    sender.send(render_whatsapp(user, digest, today, test=True))
     return digest
