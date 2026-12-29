@@ -1,3 +1,4 @@
+from functools import lru_cache
 from typing import Annotated
 
 from fastapi import APIRouter, File, Query, Response, UploadFile, status
@@ -18,10 +19,17 @@ from app.schemas.planning import (
     SalaryUpdate,
     SpreadsheetImportResult,
 )
-from app.services import imports, planning, planning_import
+from app.services import imports, planning, planning_import, planning_template
 from app.services import rate_limit as rate_limits
 
 router = APIRouter(prefix="/planning", tags=["planning"])
+XLSX_TEMPLATE_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+@lru_cache(maxsize=1)
+def _template() -> bytes:
+    return planning_template.build()
+
 
 DEMO_IMPORT = "a conta demo é pública: crie uma conta para importar a sua planilha"
 
@@ -122,6 +130,25 @@ def delete_entry(
     entry = planning.get_owned(db, ws.id, entry_id)
     planning.delete_entry(db, entry, whole_series=whole_series)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get(
+    "/import/template",
+    response_class=Response,
+    responses={200: {"content": {XLSX_TEMPLATE_TYPE: {}}, "description": "O modelo em .xlsx"}},
+)
+def import_template() -> Response:
+    """Baixa o modelo de planilha para importar (abas Lançamentos e A_Receber, com o
+    cabeçalho certo, listas de opções e uma aba "Como preencher" com exemplos).
+    Não precisa de login: o modelo não tem dados de ninguém."""
+    return Response(
+        content=_template(),
+        media_type=XLSX_TEMPLATE_TYPE,
+        headers={
+            "Content-Disposition": f'attachment; filename="{planning_template.FILENAME}"',
+            "Cache-Control": "public, max-age=3600",
+        },
+    )
 
 
 @router.post("/import", response_model=SpreadsheetImportResult)

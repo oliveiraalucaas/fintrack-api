@@ -2003,13 +2003,32 @@ def sheet_preview(name: str, content: bytes) -> dict[str, Any]:
     return result
 
 
+TEMPLATE_FILE = "modelo-planejamento-fintrack.xlsx"
+XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def template_bytes() -> bytes:
+    """O modelo da API (igual para todos), baixado só quando alguém clica."""
+    return bytes(client().download("/planning/import/template"))
+
+
 def sheet_import_section(expanded: bool) -> None:
     """Planilha do Dashboard Financeiro: prévia, gravação só no clique e desfazer."""
     with st.expander("Importar planilha do Google Sheets", expanded=expanded):
         st.caption(
-            "No Google Sheets: Arquivo > Fazer download > Microsoft Excel (.xlsx). São lidas "
-            "as abas Lançamentos e A_Receber, uma linha por parcela. Reenviar a planilha não "
-            "duplica nada, e o arquivo não fica guardado."
+            "Comece pelo modelo: ele já vem com as abas Lançamentos e A_Receber, os "
+            "cabeçalhos certos e uma aba de instruções com exemplos. Uma linha por parcela. "
+            "No Google Sheets: Arquivo > Fazer download > Microsoft Excel (.xlsx). Reenviar "
+            "a planilha não duplica nada, e o arquivo não fica guardado."
+        )
+        st.download_button(
+            "Baixar modelo de planilha",
+            data=template_bytes,
+            file_name=TEMPLATE_FILE,
+            mime=XLSX_MIME,
+            icon=":material/download:",
+            on_click="ignore",
         )
         if is_demo():
             st.info("A conta demo é pública: crie uma conta para importar a sua planilha.")
