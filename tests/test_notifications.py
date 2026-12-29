@@ -300,6 +300,7 @@ def test_shared_workspace_is_named_when_there_are_several(
     )
     bill(client, bruno, "2026-12-17", "Celular")
     turn_on(client, bruno)
+    sender.sent.clear()  # o convite também foi por e-mail
 
     cron(client)
     [email] = sender.sent

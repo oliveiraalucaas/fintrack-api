@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Response, status
 
 from app.api.deps import CurrentUser, DbSession, Now, PathWorkspace, ensure_not_demo, ensure_role
+from app.api.routes.notifications import Sender
 from app.core.config import get_settings
 from app.models.enums import WorkspaceRole
 from app.schemas.workspace import (
@@ -17,8 +18,8 @@ from app.schemas.workspace import (
     WorkspaceRead,
     WorkspaceUpdate,
 )
+from app.services import invite_email, workspaces
 from app.services import rate_limit as rate_limits
-from app.services import workspaces
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 invites_router = APIRouter(prefix="/invites", tags=["workspaces"])
@@ -117,10 +118,13 @@ def remove_member(user_id: int, db: DbSession, ws: PathWorkspace) -> Response:
     status_code=status.HTTP_201_CREATED,
     responses={429: {"description": "Muitos convites; veja o Retry-After"}},
 )
-def create_invite(data: InviteCreate, db: DbSession, ws: PathWorkspace, now: Now) -> InviteCreated:
+def create_invite(
+    data: InviteCreate, db: DbSession, ws: PathWorkspace, now: Now, sender: Sender
+) -> InviteCreated:
     """Gera um convite para o e-mail informado (dono ou admin), válido por 7 dias.
 
-    A API não envia e-mail: mande o link para a pessoa (a interface monta o link com o
+    O link também vai por e-mail para a pessoa quando o envio está configurado
+    (`email_sent`; senão `email_note` diz o motivo e o link vai à mão, montado com o
     `token`). Só a conta com esse e-mail aceita, uma vez só. Convidar de novo o mesmo
     e-mail troca o link.
     """
@@ -128,7 +132,17 @@ def create_invite(data: InviteCreate, db: DbSession, ws: PathWorkspace, now: Now
     ensure_role(ws, WorkspaceRole.ADMIN, ADMIN_ONLY)
     if get_settings().rate_limit_enabled:
         rate_limits.hit(db, rate_limits.INVITE_PER_USER, str(ws.user.id))
-    return workspaces.create_invite(db, ws.membership, data, now)
+    created = workspaces.create_invite(db, ws.membership, data, now)
+    email = invite_email.render(
+        to=created.email,
+        token=created.token,
+        workspace=ws.membership.workspace.name,
+        inviter=ws.user.full_name,
+        role=created.role,
+        expires_at=created.expires_at,
+    )
+    note = invite_email.send(sender, email)
+    return created.model_copy(update={"email_sent": note is None, "email_note": note})
 
 
 @router.get("/{workspace_id}/invites", response_model=list[InviteRead])

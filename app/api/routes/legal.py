@@ -65,8 +65,8 @@ ser desfeita.</p>
 <p>Em cada <strong>workspace</strong> guardamos quem participa e com que papel (dono, admin,
 editor ou leitor) e quem lançou cada transação, lançamento do planejamento e importação. Ao
 convidar alguém, guardamos o e-mail convidado e o papel do convite até ele ser aceito,
-cancelado ou expirar (7 dias). O link do convite não fica guardado, só uma impressão digital
-(hash) dele.</p>
+cancelado ou expirar (7 dias). O link do convite vai por e-mail para a pessoa convidada e não
+fica guardado, só uma impressão digital (hash) dele.</p>
 <p>Se você ligar os <strong>avisos por e-mail</strong> (em Configurações &gt; Minha conta,
 começam desligados), guardamos essa escolha, com quantos dias de antecedência avisar, e um
 registro de quais contas e metas já foram avisadas, para não repetir o aviso. Excluir a
@@ -77,6 +77,7 @@ conta apaga tudo isso.</p>
 <li>para identificar você e manter a sua sessão;</li>
 <li>para mostrar os seus relatórios, orçamentos e o planejamento do mês;</li>
 <li>para mandar o resumo diário por e-mail, se você ligar os avisos;</li>
+<li>para mandar por e-mail os convites que alguém fizer para você;</li>
 <li>para limitar tentativas de login e evitar abuso (veja abaixo).</li>
 </ul>
 <p>Os dados não são vendidos, não são compartilhados com terceiros para outros fins e não
@@ -104,9 +105,10 @@ também em São Paulo. A interface roda no Streamlit Community Cloud, que pode p
 dados fora do Brasil. Esses serviços tratam os dados só para manter o app funcionando e
 podem registrar dados técnicos de acesso (como IP e horário) conforme as próprias
 políticas.</p>
-<p>Os avisos por e-mail são enviados pelo <a href="https://resend.com">Resend</a>, que recebe
-o seu e-mail, o seu nome e o conteúdo do aviso (descrição e valor das contas e metas) só para
-fazer a entrega. Todo e-mail tem um link para parar de receber.</p>
+<p>Os avisos e os convites por e-mail são enviados pelo <a href="https://resend.com">Resend</a>,
+que recebe o e-mail de destino e o conteúdo da mensagem (no aviso, o seu nome e a descrição e o
+valor das contas e metas; no convite, o nome de quem convidou e o do workspace) só para fazer
+a entrega. Todo resumo diário tem um link para parar de receber.</p>
 
 <h2>Cookies</h2>
 <p>Usamos só o necessário para o login funcionar: ao entrar com o Google, a interface guarda

@@ -61,6 +61,12 @@ class InviteCreated(InviteRead):
     token: str = Field(
         description="Vai no link do convite. Aparece só nesta resposta: o banco guarda o hash"
     )
+    email_sent: bool = Field(
+        default=False, description="O link também foi por e-mail para a pessoa"
+    )
+    email_note: str | None = Field(
+        default=None, description="Por que o e-mail não saiu (o convite vale do mesmo jeito)"
+    )
 
 
 class InviteToken(BaseModel):
