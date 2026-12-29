@@ -2486,19 +2486,27 @@ def invite_section(path: str, roles: list[str]) -> None:
             index=roles.index("editor") if "editor" in roles else 0,
             format_func=ROLE_HELP.get,
         )
-        if st.form_submit_button("Gerar link do convite", type="primary"):
+        if st.form_submit_button("Enviar convite", type="primary"):
             created = call(client().post, f"{path}/invites", {"email": email, "role": role})
             st.session_state["invite_link"] = {
                 "path": path,
                 "email": created["email"],
                 "url": invite_url(created["token"]),
+                "email_sent": created.get("email_sent", False),
+                "email_note": created.get("email_note"),
             }
     link = st.session_state.get("invite_link")
     if link and link["path"] == path:
-        st.success(
-            f"Convite criado para **{link['email']}**. Mande este link para a pessoa: ele vale "
-            "7 dias, uma vez só, e só funciona entrando com esse e-mail."
-        )
+        rules = "Ele vale 7 dias, uma vez só, e só funciona entrando com esse e-mail."
+        if link["email_sent"]:
+            st.success(
+                f"Convite enviado por e-mail para **{link['email']}**. {rules} "
+                "Se a mensagem não chegar, mande o link abaixo."
+            )
+        else:
+            st.success(f"Convite criado para **{link['email']}**. Mande este link: {rules}")
+            if link["email_note"]:
+                st.caption(f"Não foi por e-mail: {link['email_note']}.")
         st.code(link["url"], language=None)
 
     invites = call(client().get, f"{path}/invites")

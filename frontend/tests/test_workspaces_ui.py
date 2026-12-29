@@ -4,6 +4,7 @@ from collections.abc import Callable
 from typing import Any
 
 import httpx
+import pytest
 from streamlit.testing.v1 import AppTest
 
 from tests.conftest import APP, FakeApi
@@ -140,7 +141,7 @@ def test_admin_invites_and_gets_a_link(
     assert role_box.options == ["Editor: lança e edita", "Leitor: só consulta"]  # abaixo de admin
 
     next(t for t in app.text_input if t.label == "E-mail da pessoa").input("bruno@example.com")
-    run(next(b for b in app.button if b.label == "Gerar link do convite").click())
+    run(next(b for b in app.button if b.label == "Enviar convite").click())
 
     sent = [c for c in fake_api.calls if c[0] == "POST" and c[1] == "/workspaces/2/invites"][-1]
     assert sent[2]["json"] == {"email": "bruno@example.com", "role": "editor"}
@@ -148,6 +149,42 @@ def test_admin_invites_and_gets_a_link(
     # só dá para mexer em quem está abaixo (a leitora Carla), não na dona
     member_box = next(s for s in app.selectbox if s.label == "Membro")
     assert member_box.options == ["Carla Dias (leitor)"]
+
+
+@pytest.mark.parametrize(
+    ("sent", "note", "message"),
+    [
+        (True, None, "Convite enviado por e-mail para **bruno@example.com**"),
+        (False, "o envio de e-mail está em modo de teste", "Mande este link"),
+    ],
+)
+def test_invite_says_whether_it_went_by_email(
+    fake_api: FakeApi,
+    logged_in: Callable[[AppTest], AppTest],
+    sent: bool,
+    note: str | None,
+    message: str,
+) -> None:
+    members_routes(fake_api, "admin")
+    fake_api.routes[("POST", "/workspaces/2/invites")] = {
+        "id": 5,
+        "email": "bruno@example.com",
+        "role": "editor",
+        "invited_by_name": "Bia Rocha",
+        "expires_at": "2026-12-29T10:00:00Z",
+        "created_at": "2026-12-22T10:00:00Z",
+        "token": "tok-123",
+        "email_sent": sent,
+        "email_note": note,
+    }
+    app = open_page(run(as_member(logged_in(AppTest.from_file(APP)))), "Membros")
+    next(t for t in app.text_input if t.label == "E-mail da pessoa").input("bruno@example.com")
+    run(next(b for b in app.button if b.label == "Enviar convite").click())
+
+    assert any(message in s.value for s in app.success)
+    captions = " ".join(c.value for c in app.caption)
+    assert (note in captions) if note else ("Não foi por e-mail" not in captions)
+    assert app.code[0].value == "https://lom-fintrack-api.streamlit.app/?convite=tok-123"
 
 
 def test_editor_has_no_admin_tools_but_can_leave(
@@ -276,7 +313,7 @@ def test_demo_sees_members_but_cannot_manage(
     assert len(app.dataframe[0].value) == 3  # vê quem participa
     assert any("conta demo é pública" in i.value for i in app.info)
     labels = {b.label for b in app.button}
-    assert not labels & {"Gerar link do convite", "Mudar papel", "Renomear", "Criar workspace"}
+    assert not labels & {"Enviar convite", "Mudar papel", "Renomear", "Criar workspace"}
     assert not labels & {"Sair deste workspace", "Excluir workspace", "Passar a posse"}
     assert not labels & {"Abrir este workspace ao entrar"}
 
