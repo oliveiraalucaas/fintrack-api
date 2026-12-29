@@ -2413,7 +2413,10 @@ def notifications_section() -> None:
                 "Número do WhatsApp, com DDD",
                 value=format_phone(current["whatsapp_number"]),
                 placeholder="(11) 99999-0000",
-                help="De fora do Brasil, comece com + e o código do país",
+                help=(
+                    "De fora do Brasil, comece com + e o código do país. As mensagens saem "
+                    "pelo CallMeBot: use o mesmo número que ativou a chave."
+                ),
             )
             days = st.number_input(
                 "Avisar das contas com quantos dias de antecedência",

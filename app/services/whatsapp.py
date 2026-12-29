@@ -1,16 +1,22 @@
-"""Envio pelo WhatsApp (Cloud API da Meta), atrás de um protocolo para os testes.
+"""Envio pelo WhatsApp, atrás de um protocolo para os testes. Dois provedores:
 
-Fora da janela de 24 horas de conversa, a Meta só aceita *modelos* de mensagem aprovados:
-o texto fica cadastrado lá e a API manda só os valores das variáveis ({{1}}, {{2}}...).
+- **CallMeBot** (padrão): serviço gratuito que manda mensagens só para o próprio dono da
+  chave. A pessoa ativa mandando uma mensagem para o robô e recebe a chave pelo WhatsApp.
+  É o jeito mais simples para um projeto de portfólio que avisa só o dono.
+- **Cloud API da Meta** (guardada para uma possível retomada): a API oficial. Fora da
+  janela de 24 horas de conversa, a Meta só aceita *modelos* de mensagem aprovados: o texto
+  fica cadastrado lá e a API manda só os valores das variáveis ({{1}}, {{2}}...).
 """
 
 import json
 import re
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from typing import Protocol
 
+CALLMEBOT_URL = "https://api.callmebot.com/whatsapp.php"
 GRAPH_URL = "https://graph.facebook.com"
 # o modelo pronto que todo número de teste tem: serve para conferir a ligação
 HELLO_WORLD = "hello_world"
@@ -22,15 +28,20 @@ MAX_PARAM = 700
 @dataclass(frozen=True)
 class WhatsAppMessage:
     to: str  # só dígitos, com o código do país
-    params: tuple[str, ...]
+    text: str  # a mensagem inteira (CallMeBot)
+    params: tuple[str, ...] = ()  # as variáveis do modelo (Meta)
 
 
 class WhatsAppError(Exception):
-    """A Meta recusou ou não respondeu: o aviso fica para a próxima rodada."""
+    """O provedor recusou ou não respondeu: o aviso fica para a próxima rodada.
 
-    def __init__(self, message: str, status: int | None = None) -> None:
+    `hint` é a explicação para a pessoa, quando o provedor dá uma.
+    """
+
+    def __init__(self, message: str, status: int | None = None, hint: str | None = None) -> None:
         super().__init__(message)
         self.status = status
+        self.hint = hint
 
 
 class WhatsAppSender(Protocol):
@@ -56,6 +67,43 @@ def normalize_number(raw: str) -> str:
     if not 11 <= len(digits) <= 15:  # E.164: até 15 dígitos com o código do país
         raise ValueError("número de WhatsApp inválido: use o DDD, como (11) 99999-0000")
     return digits
+
+
+CALLMEBOT_HINT = (
+    "o CallMeBot recusou a mensagem: confira se a chave está certa e se o número salvo é o "
+    "mesmo que ativou o CallMeBot"
+)
+# o CallMeBot responde 200 com uma página de texto; erro vem escrito nela
+CALLMEBOT_FAILED = re.compile(r"\b(error|invalid)\b", re.IGNORECASE)
+
+
+@dataclass
+class CallMeBotSender:
+    apikey: str
+    timeout: float = 15
+
+    def send(self, message: WhatsAppMessage) -> None:
+        query = urllib.parse.urlencode(
+            {"phone": f"+{message.to}", "text": message.text, "apikey": self.apikey}
+        )
+        request = urllib.request.Request(  # noqa: S310 - URL fixa, https
+            f"{CALLMEBOT_URL}?{query}", headers={"User-Agent": "fintrack-api"}
+        )
+        # a chave vai na URL: nenhuma mensagem de erro abaixo inclui a URL
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:  # noqa: S310 - URL fixa, https
+                body = response.read().decode(errors="replace")
+        except urllib.error.HTTPError as exc:
+            raise WhatsAppError(
+                f"o CallMeBot respondeu {exc.code}", exc.code, CALLMEBOT_HINT
+            ) from exc
+        except (urllib.error.URLError, TimeoutError) as exc:
+            # URLError mostra só o motivo (ex.: timeout), não a URL com a chave
+            raise WhatsAppError(f"não deu para falar com o CallMeBot: {exc}") from exc
+        if CALLMEBOT_FAILED.search(body):
+            detail = re.sub(r"<[^>]+>", " ", body)
+            detail = re.sub(r"\s+", " ", detail).strip()[:200]
+            raise WhatsAppError(f"o CallMeBot recusou: {detail}", 200, CALLMEBOT_HINT)
 
 
 @dataclass

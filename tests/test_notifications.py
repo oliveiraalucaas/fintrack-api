@@ -39,10 +39,11 @@ class FakeChat:
     def __init__(self) -> None:
         self.sent: list[WhatsAppMessage] = []
         self.status: int | None = None  # None: funciona
+        self.hint: str | None = None
 
     def send(self, message: WhatsAppMessage) -> None:
         if self.status is not None:
-            raise WhatsAppError("recusado pela Meta", self.status if self.status else None)
+            raise WhatsAppError("recusado pela Meta", self.status or None, self.hint)
         self.sent.append(message)
 
 
@@ -538,6 +539,18 @@ def test_whatsapp_digest_is_one_line_per_template_rules(
         "meta Lazer R$ 80,00 de R$ 50,00"
     )
     assert "\n" not in summary
+    assert message.text == (
+        "*FinTrack*: 1 atrasada, 1 a vencer, 1 meta estourada\n"
+        "\n"
+        "*Contas a pagar*\n"
+        "• Internet R$ 100,00 (atrasada desde 13/12)\n"
+        "• Aluguel R$ 1.500,00 (vence amanhã)\n"
+        "\n"
+        "*Metas estouradas neste mês*\n"
+        "• Lazer R$ 80,00 de R$ 50,00\n"
+        "\n"
+        "Abrir o FinTrack: https://lom-fintrack-api.streamlit.app/hoje"
+    )
 
 
 def test_each_channel_has_its_own_record(
@@ -612,7 +625,7 @@ def test_test_whatsapp_needs_a_number_and_a_provider(
     [
         (401, "token do WhatsApp"),
         (429, "tente de novo em um minuto"),
-        (0, "não deu para falar com a Meta"),
+        (0, "não deu para falar com o WhatsApp"),
         (400, "lista de destinatários"),
     ],
 )
@@ -637,3 +650,11 @@ def test_demo_does_not_get_whatsapp(
 ) -> None:
     demo = make_user(email=get_settings().demo_email, full_name="Demo")
     assert client.post("/users/me/notifications/test/whatsapp", headers=h(demo)).status_code == 403
+
+
+def test_provider_hint_is_shown(client: TestClient, ana: User, chat: FakeChat) -> None:
+    turn_on_whatsapp(client, ana)
+    chat.status, chat.hint = 200, "o CallMeBot recusou a mensagem: confira a chave"
+    response = client.post("/users/me/notifications/test/whatsapp", headers=h(ana))
+    assert response.status_code == 502
+    assert response.json()["detail"] == "o CallMeBot recusou a mensagem: confira a chave"

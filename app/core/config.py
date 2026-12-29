@@ -1,4 +1,5 @@
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -51,9 +52,13 @@ class Settings(BaseSettings):
     # Se tiver e-mails (separados por vírgula), só eles recebem: sem domínio próprio, o
     # Resend só entrega para o e-mail da própria conta, então o portfólio envia só para ele.
     email_allowlist: str = ""
-    # Resumo diário pelo WhatsApp (Cloud API da Meta). Sem o token e o ID do número, nada
-    # é enviado. O modelo de mensagem precisa estar aprovado na Meta; "hello_world" (o
-    # modelo pronto do número de teste) serve para conferir a ligação antes da aprovação.
+    # Resumo diário pelo WhatsApp. "callmebot" (padrão): o CallMeBot manda mensagens só
+    # para o dono da chave, o jeito mais simples para o portfólio. "meta": a Cloud API
+    # oficial, guardada para uma possível retomada (pede app na Meta e modelo aprovado).
+    whatsapp_provider: Literal["callmebot", "meta"] = "callmebot"
+    callmebot_apikey: str | None = None
+    # Cloud API da Meta: sem o token e o ID do número, nada é enviado. O modelo precisa estar
+    # aprovado; "hello_world" (o modelo pronto do número de teste) confere a ligação antes.
     whatsapp_token: str | None = None
     whatsapp_phone_number_id: str | None = None
     whatsapp_template: str = "fintrack_resumo"
