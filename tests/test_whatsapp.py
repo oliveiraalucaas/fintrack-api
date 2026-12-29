@@ -9,8 +9,6 @@ from typing import Any
 
 import pytest
 
-from app.api.routes.notifications import get_whatsapp_sender
-from app.core.config import get_settings
 from app.services.whatsapp import (
     MAX_PARAM,
     CallMeBotSender,
@@ -178,17 +176,14 @@ def test_callmebot_http_and_network_errors(monkeypatch: pytest.MonkeyPatch) -> N
     assert error.value.status is None
 
 
-def test_provider_comes_from_the_settings(monkeypatch: pytest.MonkeyPatch) -> None:
-    settings = get_settings()
-    monkeypatch.setattr(settings, "whatsapp_provider", "callmebot")
-    monkeypatch.setattr(settings, "callmebot_apikey", None)
-    assert get_whatsapp_sender() is None
-    monkeypatch.setattr(settings, "callmebot_apikey", "chave")
-    assert isinstance(get_whatsapp_sender(), CallMeBotSender)
-
-    monkeypatch.setattr(settings, "whatsapp_provider", "meta")
-    monkeypatch.setattr(settings, "whatsapp_token", None)
-    assert get_whatsapp_sender() is None
-    monkeypatch.setattr(settings, "whatsapp_token", "token")
-    monkeypatch.setattr(settings, "whatsapp_phone_number_id", "123")
-    assert isinstance(get_whatsapp_sender(), MetaSender)
+@pytest.mark.parametrize(
+    ("typed", "saved"),
+    [
+        ("(11) 99999-0000", "5511999990000"),
+        ("11 3333-4444", "551133334444"),
+        ("+55 21 98888-7777", "5521988887777"),
+        ("+1 415 555 0100", "14155550100"),
+    ],
+)
+def test_numbers_get_the_country_code(typed: str, saved: str) -> None:
+    assert normalize_number(typed) == saved

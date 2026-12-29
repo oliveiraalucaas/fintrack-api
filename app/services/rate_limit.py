@@ -31,7 +31,6 @@ REGISTER_PER_IP = Limit("register:ip", max_hits=5, window_seconds=60 * 60)
 IMPORT_PER_USER = Limit("import:user", max_hits=30, window_seconds=60 * 60)
 INVITE_PER_USER = Limit("invite:user", max_hits=30, window_seconds=60 * 60)
 NOTIFY_TEST_PER_USER = Limit("notify-test:user", max_hits=5, window_seconds=60 * 60)
-WHATSAPP_TEST_PER_USER = Limit("whatsapp-test:user", max_hits=5, window_seconds=60 * 60)
 
 
 def hit(db: Session, limit: Limit, identifier: str) -> None:
