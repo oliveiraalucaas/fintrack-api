@@ -1,4 +1,34 @@
-"""Envio pelo WhatsApp, atrás de um protocolo para os testes. Dois provedores:
+"""Envio pelo WhatsApp: PAUSADO (2026-12-29), desligado do app e da Cron.
+
+O código fica pronto e testado (tests/test_whatsapp.py e a parte de WhatsApp de
+tests/test_notifications.py) para uma possível retomada. O que foi tirado do app está nos
+PRs #55, #56 e no que pausou o WhatsApp: a tela (chave, número e botão de teste), as rotas
+e as variáveis. Para religar:
+
+1. Na config, voltar as variáveis (WHATSAPP_PROVIDER, CALLMEBOT_APIKEY ou as da Meta).
+2. Nas rotas de notificações, voltar a dependência abaixo, os campos `whatsapp_enabled` e
+   `whatsapp_number` (validados com `normalize_number`) e o `POST .../test/whatsapp`.
+3. Na Cron, trocar `whatsapp=None` pelo sender.
+4. Na tela, voltar a chave, o campo do número (`format_phone`) e o botão de teste.
+5. Voltar o provedor na política de privacidade.
+
+    # def get_whatsapp_sender() -> WhatsAppSender | None:
+    #     settings = get_settings()
+    #     if settings.whatsapp_provider == "callmebot":
+    #         if not settings.callmebot_apikey:
+    #             return None
+    #         return CallMeBotSender(settings.callmebot_apikey)
+    #     if not settings.whatsapp_token or not settings.whatsapp_phone_number_id:
+    #         return None
+    #     return MetaSender(
+    #         token=settings.whatsapp_token,
+    #         phone_number_id=settings.whatsapp_phone_number_id,
+    #         template=settings.whatsapp_template,  # "fintrack_resumo"
+    #         language=settings.whatsapp_template_lang,  # "pt_BR"
+    #         api_version=settings.whatsapp_api_version,  # "v23.0"
+    #     )
+
+Dois provedores:
 
 - **CallMeBot** (padrão): serviço gratuito que manda mensagens só para o próprio dono da
   chave. A pessoa ativa mandando uma mensagem para o robô e recebe a chave pelo WhatsApp.

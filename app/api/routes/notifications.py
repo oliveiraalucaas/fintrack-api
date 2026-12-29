@@ -1,4 +1,7 @@
-"""Resumo diário por e-mail e WhatsApp: preferências, envios de teste, descadastro e Cron."""
+"""Resumo diário por e-mail: preferências, e-mail de teste, descadastro e a rodada da Cron.
+
+O WhatsApp está pausado: veja `app/services/whatsapp.py` para religar.
+"""
 
 import hmac
 import logging
@@ -20,13 +23,12 @@ from app.schemas.notification import (
 from app.services import notifications
 from app.services import rate_limit as rate_limits
 from app.services.email import EmailError, EmailSender, ResendSender
-from app.services.whatsapp import CallMeBotSender, MetaSender, WhatsAppError, WhatsAppSender
 
 router = APIRouter(tags=["notificações"])
 logger = logging.getLogger(__name__)
 
-DEMO_NOTIFICATIONS = "a conta demo é pública e não recebe avisos"
-NOT_ALLOWED = "por enquanto o envio está em modo de teste e esta conta não recebe"
+DEMO_NOTIFICATIONS = "a conta demo é pública e não recebe avisos por e-mail"
+NOT_ALLOWED = "por enquanto o envio está em modo de teste e este e-mail não recebe"
 
 
 def get_email_sender() -> EmailSender | None:
@@ -51,54 +53,31 @@ def provider_error(exc: EmailError) -> str:
     return f"o provedor de e-mail recusou o envio (código {exc.status})"
 
 
-def get_whatsapp_sender() -> WhatsAppSender | None:
-    """O CallMeBot (padrão) ou a Cloud API da Meta, quando a chave ou o token estão
-    configurados."""
-    settings = get_settings()
-    if settings.whatsapp_provider == "callmebot":
-        return CallMeBotSender(settings.callmebot_apikey) if settings.callmebot_apikey else None
-    if not settings.whatsapp_token or not settings.whatsapp_phone_number_id:
-        return None
-    return MetaSender(
-        token=settings.whatsapp_token,
-        phone_number_id=settings.whatsapp_phone_number_id,
-        template=settings.whatsapp_template,
-        language=settings.whatsapp_template_lang,
-        api_version=settings.whatsapp_api_version,
-    )
-
-
 Sender = Annotated[EmailSender | None, Depends(get_email_sender)]
-Chat = Annotated[WhatsAppSender | None, Depends(get_whatsapp_sender)]
 
 
 @router.get("/users/me/notifications", response_model=NotificationSettingsRead)
-def get_notifications(user: CurrentUser, sender: Sender, chat: Chat) -> NotificationSettingsRead:
+def get_notifications(user: CurrentUser, sender: Sender) -> NotificationSettingsRead:
     """Suas preferências do resumo diário."""
     return NotificationSettingsRead(
         email=user.email,
         email_enabled=user.notify_email,
         days_ahead=user.notify_days_ahead,
-        whatsapp_enabled=user.notify_whatsapp,
-        whatsapp_number=user.whatsapp_number,
         can_receive=notifications.can_receive(user),
         sending_configured=sender is not None,
-        whatsapp_configured=chat is not None,
     )
 
 
 @router.put("/users/me/notifications", response_model=NotificationSettingsRead)
 def update_notifications(
-    data: NotificationSettings, db: DbSession, user: CurrentUser, sender: Sender, chat: Chat
+    data: NotificationSettings, db: DbSession, user: CurrentUser, sender: Sender
 ) -> NotificationSettingsRead:
-    """Liga ou desliga o resumo diário (por e-mail e pelo WhatsApp) e escolhe a antecedência."""
+    """Liga ou desliga o resumo diário e escolhe a antecedência dos avisos."""
     ensure_not_demo(user, DEMO_NOTIFICATIONS)
     user.notify_email = data.email_enabled
     user.notify_days_ahead = data.days_ahead
-    user.notify_whatsapp = data.whatsapp_enabled
-    user.whatsapp_number = data.whatsapp_number
     db.commit()
-    return get_notifications(user, sender, chat)
+    return get_notifications(user, sender)
 
 
 @router.post("/users/me/notifications/test", response_model=TestEmailResult)
@@ -111,54 +90,13 @@ def send_test_email(db: DbSession, user: CurrentUser, sender: Sender, now: Now) 
     if sender is None:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "envio de e-mail não configurado")
     if not notifications.can_receive(user):
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            NOT_ALLOWED,
-        )
+        raise HTTPException(status.HTTP_403_FORBIDDEN, NOT_ALLOWED)
     try:
         digest = notifications.send_test(db, user, sender, now)
     except EmailError as exc:
         logger.warning("e-mail de teste do usuário %s falhou: %s", user.id, exc)
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, provider_error(exc)) from exc
     return TestEmailResult(to=user.email, bills=len(digest.bills), budgets=len(digest.budgets))
-
-
-def whatsapp_error(exc: WhatsAppError) -> str:
-    """O motivo do provedor em palavras de gente (o detalhe técnico vai para o log)."""
-    if exc.hint:
-        return exc.hint
-    if exc.status == 401:
-        return "a Meta recusou o token do WhatsApp: ele pode ter vencido (o temporário dura 24 h)"
-    if exc.status == 429:
-        return "a Meta recebeu pedidos demais agora; tente de novo em um minuto"
-    if exc.status is None:
-        return "não deu para falar com o WhatsApp; tente de novo daqui a pouco"
-    return (
-        "a Meta recusou a mensagem: confira se o número está na lista de destinatários do "
-        "número de teste e se o modelo de mensagem já foi aprovado"
-    )
-
-
-@router.post("/users/me/notifications/test/whatsapp", response_model=TestEmailResult)
-def send_test_whatsapp(db: DbSession, user: CurrentUser, chat: Chat, now: Now) -> TestEmailResult:
-    """Manda agora, para o seu WhatsApp, o resumo com tudo o que está pendente."""
-    ensure_not_demo(user, DEMO_NOTIFICATIONS)
-    if get_settings().rate_limit_enabled:
-        rate_limits.hit(db, rate_limits.WHATSAPP_TEST_PER_USER, str(user.id))
-    if chat is None:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "WhatsApp não configurado")
-    if user.whatsapp_number is None:
-        raise HTTPException(status.HTTP_409_CONFLICT, "salve o número do WhatsApp antes")
-    if not notifications.can_receive(user):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, NOT_ALLOWED)
-    try:
-        digest = notifications.send_test_whatsapp(db, user, chat, now)
-    except WhatsAppError as exc:
-        logger.warning("WhatsApp de teste do usuário %s falhou: %s", user.id, exc)
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, whatsapp_error(exc)) from exc
-    return TestEmailResult(
-        to=user.whatsapp_number, bills=len(digest.bills), budgets=len(digest.budgets)
-    )
 
 
 PAGE = """<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8">
@@ -216,7 +154,6 @@ def unsubscribe(token: str, db: DbSession) -> HTMLResponse:
 def run_notifications(
     db: DbSession,
     sender: Sender,
-    chat: Chat,
     now: Now,
     authorization: Annotated[str | None, Header()] = None,
 ) -> CronResult:
@@ -225,7 +162,8 @@ def run_notifications(
     expected = f"Bearer {secret}"
     if not secret or not authorization or not hmac.compare_digest(authorization, expected):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "não autorizado")
-    if sender is None and chat is None:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "nenhum envio configurado")
-    result = notifications.run(db, now, email=sender, whatsapp=chat)
+    if sender is None:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "envio de e-mail não configurado")
+    # o WhatsApp está pausado; para religar, passe o sender dele aqui
+    result = notifications.run(db, now, email=sender, whatsapp=None)
     return CronResult.model_validate(asdict(result))

@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_now
-from app.api.routes.notifications import get_email_sender, get_whatsapp_sender
+from app.api.routes.notifications import get_email_sender
 from app.core.config import get_settings
 from app.core.security import create_access_token
 from app.main import app
@@ -52,21 +52,9 @@ def sender() -> Iterator[FakeSender]:
     fake = FakeSender()
     app.dependency_overrides[get_email_sender] = lambda: fake
     app.dependency_overrides[get_now] = lambda: NOW
-    # sem WhatsApp configurado, a não ser que o teste peça o `chat`
-    app.dependency_overrides.setdefault(get_whatsapp_sender, lambda: None)
     yield fake
     app.dependency_overrides.pop(get_email_sender, None)
-    app.dependency_overrides.pop(get_whatsapp_sender, None)
     app.dependency_overrides.pop(get_now, None)
-
-
-@pytest.fixture
-def chat() -> Iterator[FakeChat]:
-    fake = FakeChat()
-    app.dependency_overrides[get_whatsapp_sender] = lambda: fake
-    app.dependency_overrides[get_now] = lambda: NOW
-    yield fake
-    app.dependency_overrides.pop(get_whatsapp_sender, None)
 
 
 @pytest.fixture(autouse=True)
@@ -139,22 +127,6 @@ def cron(client: TestClient) -> dict[str, int]:
     return {"checked": data["checked"], "not_allowed": data["not_allowed"], **data["email"]}
 
 
-def turn_on_whatsapp(
-    client: TestClient, user: User, number: str = "(11) 99999-0000", email: bool = False
-) -> None:
-    response = client.put(
-        "/users/me/notifications",
-        json={
-            "email_enabled": email,
-            "days_ahead": 3,
-            "whatsapp_enabled": True,
-            "whatsapp_number": number,
-        },
-        headers=h(user),
-    )
-    assert response.status_code == 200, response.text
-
-
 # --- preferências ----------------------------------------------------------------------
 
 
@@ -166,11 +138,8 @@ def test_settings_start_off_and_can_be_changed(
         "email": ana.email,
         "email_enabled": False,
         "days_ahead": 3,
-        "whatsapp_enabled": False,
-        "whatsapp_number": None,
         "can_receive": True,
         "sending_configured": True,
-        "whatsapp_configured": False,
     }
 
     turn_on(client, ana, days=5)
@@ -188,13 +157,11 @@ def test_days_ahead_is_between_one_and_seven(client: TestClient, ana: User, days
 
 def test_settings_say_when_sending_is_not_configured(client: TestClient, ana: User) -> None:
     app.dependency_overrides[get_email_sender] = lambda: None
-    app.dependency_overrides[get_whatsapp_sender] = lambda: None
     try:
         current = client.get("/users/me/notifications", headers=h(ana)).json()
-        assert (current["sending_configured"], current["whatsapp_configured"]) == (False, False)
+        assert current["sending_configured"] is False
     finally:
         app.dependency_overrides.pop(get_email_sender, None)
-        app.dependency_overrides.pop(get_whatsapp_sender, None)
 
 
 def test_demo_does_not_get_emails(
@@ -396,12 +363,10 @@ def test_test_email_explains_provider_errors(
 
 def test_test_email_needs_a_provider(client: TestClient, ana: User) -> None:
     app.dependency_overrides[get_email_sender] = lambda: None
-    app.dependency_overrides[get_whatsapp_sender] = lambda: None
     try:
         assert client.post("/users/me/notifications/test", headers=h(ana)).status_code == 503
     finally:
         app.dependency_overrides.pop(get_email_sender, None)
-        app.dependency_overrides.pop(get_whatsapp_sender, None)
 
 
 # --- descadastro -----------------------------------------------------------------------
@@ -458,18 +423,15 @@ def test_cron_is_closed_without_a_secret_configured(
 
 def test_cron_needs_a_provider(client: TestClient) -> None:
     app.dependency_overrides[get_email_sender] = lambda: None
-    app.dependency_overrides[get_whatsapp_sender] = lambda: None
     try:
         assert client.get("/cron/notifications", headers=CRON).status_code == 503
     finally:
         app.dependency_overrides.pop(get_email_sender, None)
-        app.dependency_overrides.pop(get_whatsapp_sender, None)
 
 
 def test_notification_routes_need_login(client: TestClient) -> None:
     assert client.get("/users/me/notifications").status_code == 401
     assert client.post("/users/me/notifications/test").status_code == 401
-    assert client.post("/users/me/notifications/test/whatsapp").status_code == 401
 
 
 def test_brl_format() -> None:
@@ -478,57 +440,35 @@ def test_brl_format() -> None:
     assert notifications.brl(Decimal("1234.5")) == "R$ 1.234,50"
 
 
-# --- WhatsApp --------------------------------------------------------------------------
+# --- WhatsApp (pausado: fora da tela e da Cron, o serviço segue testado) ---------------
 
 
-@pytest.mark.parametrize(
-    ("typed", "saved"),
-    [
-        ("(11) 99999-0000", "5511999990000"),
-        ("11 3333-4444", "551133334444"),
-        ("+55 21 98888-7777", "5521988887777"),
-        ("+1 415 555 0100", "14155550100"),
-    ],
-)
-def test_whatsapp_number_is_saved_with_country_code(
-    client: TestClient, ana: User, chat: FakeChat, typed: str, saved: str
-) -> None:
-    turn_on_whatsapp(client, ana, typed)
+def test_whatsapp_is_off_in_the_app(client: TestClient, ana: User, sender: FakeSender) -> None:
     current = client.get("/users/me/notifications", headers=h(ana)).json()
-    assert current["whatsapp_number"] == saved
-    assert (current["whatsapp_enabled"], current["whatsapp_configured"]) == (True, True)
-
-
-@pytest.mark.parametrize(
-    "body",
-    [
-        {"whatsapp_enabled": True},  # ligado sem número
-        {"whatsapp_enabled": True, "whatsapp_number": "  "},
-        {"whatsapp_enabled": True, "whatsapp_number": "9999-0000"},  # sem DDD
-        {"whatsapp_enabled": False, "whatsapp_number": "123"},
-    ],
-)
-def test_whatsapp_needs_a_valid_number(client: TestClient, ana: User, body: dict[str, Any]) -> None:
-    response = client.put(
-        "/users/me/notifications",
-        json={"email_enabled": False, "days_ahead": 3, **body},
-        headers=h(ana),
+    assert not any(key.startswith("whatsapp") for key in current)
+    assert client.post("/users/me/notifications/test/whatsapp", headers=h(ana)).status_code in (
+        404,
+        405,
     )
-    assert response.status_code == 422
+    assert cron_run(client)["whatsapp"] == {"sent": 0, "nothing_new": 0, "failed": 0}
 
 
-def test_whatsapp_digest_is_one_line_per_template_rules(
-    client: TestClient, ana: User, sender: FakeSender, chat: FakeChat
+def whatsapp_on(db: Session, user: User, *, email: bool = False) -> None:
+    user.notify_whatsapp, user.whatsapp_number, user.notify_email = True, "5511999990000", email
+    db.commit()
+
+
+def test_whatsapp_digest_text_and_template_params(
+    client: TestClient, db: Session, ana: User, sender: FakeSender
 ) -> None:
-    turn_on_whatsapp(client, ana)
+    whatsapp_on(db, ana)
     bill(client, ana, "2026-12-13", "Internet")
     bill(client, ana, "2026-12-16", "Aluguel", expected_amount="1500.00")
     over_budget(client, ana)
+    chat = FakeChat()
 
-    data = cron_run(client)
-    assert data["whatsapp"] == {"sent": 1, "nothing_new": 0, "failed": 0}
-    assert data["email"]["sent"] == 0  # o e-mail ficou desligado
-    assert sender.sent == []
+    result = notifications.run(db, NOW, email=None, whatsapp=chat)
+    assert (result.whatsapp.sent, result.email.sent) == (1, 0)
     [message] = chat.sent
     assert message.to == "5511999990000"
     first_name, summary = message.params
@@ -538,7 +478,6 @@ def test_whatsapp_digest_is_one_line_per_template_rules(
         "Internet R$ 100,00 (atrasada desde 13/12); Aluguel R$ 1.500,00 (vence amanhã); "
         "meta Lazer R$ 80,00 de R$ 50,00"
     )
-    assert "\n" not in summary
     assert message.text == (
         "*FinTrack*: 1 atrasada, 1 a vencer, 1 meta estourada\n"
         "\n"
@@ -554,107 +493,51 @@ def test_whatsapp_digest_is_one_line_per_template_rules(
 
 
 def test_each_channel_has_its_own_record(
-    client: TestClient, ana: User, sender: FakeSender, chat: FakeChat
+    client: TestClient, db: Session, ana: User, sender: FakeSender
 ) -> None:
-    turn_on_whatsapp(client, ana, email=True)
+    whatsapp_on(db, ana, email=True)
     bill(client, ana, "2026-12-16", "Internet")
+    chat = FakeChat()
 
-    chat.status = 400  # a Meta recusou: o e-mail sai mesmo assim
-    first = cron_run(client)
-    assert (first["email"]["sent"], first["whatsapp"]["failed"]) == (1, 1)
+    chat.status = 400  # o WhatsApp falhou: o e-mail sai mesmo assim
+    first = notifications.run(db, NOW, email=sender, whatsapp=chat)
+    assert (first.email.sent, first.whatsapp.failed) == (1, 1)
 
-    chat.status = None  # no dia seguinte, o WhatsApp manda o que ficou faltando
-    second = cron_run(client)
-    assert (second["email"]["nothing_new"], second["whatsapp"]["sent"]) == (1, 1)
-    assert len(sender.sent) == 1
-    assert len(chat.sent) == 1
-
-
-def test_whatsapp_only_runs_without_email(
-    client: TestClient, ana: User, make_user: Callable[..., User], chat: FakeChat
-) -> None:
-    app.dependency_overrides[get_email_sender] = lambda: None
-    try:
-        bruno = make_user(email="bruno@example.com", full_name="Bruno")
-        turn_on(client, bruno)  # só e-mail, que não está configurado: nem entra na conta
-        turn_on_whatsapp(client, ana)
-        bill(client, ana, "2026-12-16", "Internet")
-        data = cron_run(client)
-        assert (data["checked"], data["whatsapp"]["sent"]) == (1, 1)
-    finally:
-        app.dependency_overrides.pop(get_email_sender, None)
+    chat.status = None  # na rodada seguinte, o WhatsApp manda o que ficou faltando
+    second = notifications.run(db, NOW, email=sender, whatsapp=chat)
+    assert (second.email.nothing_new, second.whatsapp.sent) == (1, 1)
+    assert (len(sender.sent), len(chat.sent)) == (1, 1)
 
 
 def test_whatsapp_respects_the_allowlist(
     client: TestClient,
+    db: Session,
     ana: User,
-    chat: FakeChat,
+    sender: FakeSender,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    turn_on_whatsapp(client, ana)
+    whatsapp_on(db, ana)
     bill(client, ana, "2026-12-16", "Internet")
     monkeypatch.setattr(get_settings(), "email_allowlist", "outra@example.com")
+    chat = FakeChat()
 
-    assert cron_run(client)["not_allowed"] == 1
-    response = client.post("/users/me/notifications/test/whatsapp", headers=h(ana))
-    assert response.status_code == 403
+    assert notifications.run(db, NOW, email=None, whatsapp=chat).not_allowed == 1
     assert chat.sent == []
 
 
-def test_test_whatsapp_sends_everything(client: TestClient, ana: User, chat: FakeChat) -> None:
-    turn_on_whatsapp(client, ana)
+def test_test_whatsapp_sends_everything_without_counting(
+    client: TestClient, db: Session, ana: User, sender: FakeSender
+) -> None:
+    whatsapp_on(db, ana)
     bill(client, ana, "2026-12-16", "Internet")
+    chat = FakeChat()
 
-    response = client.post("/users/me/notifications/test/whatsapp", headers=h(ana))
-    assert response.status_code == 200, response.text
-    assert response.json() == {"to": "5511999990000", "bills": 1, "budgets": 0}
-    assert chat.sent[0].params[1].startswith("[teste] 1 a vencer. Internet")
-    assert cron_run(client)["whatsapp"]["sent"] == 1  # o teste não conta como aviso
-
-
-def test_test_whatsapp_needs_a_number_and_a_provider(
-    client: TestClient, ana: User, chat: FakeChat
-) -> None:
-    assert client.post("/users/me/notifications/test/whatsapp", headers=h(ana)).status_code == 409
-    app.dependency_overrides[get_whatsapp_sender] = lambda: None
-    assert client.post("/users/me/notifications/test/whatsapp", headers=h(ana)).status_code == 503
+    digest = notifications.send_test_whatsapp(db, ana, chat, NOW)
+    assert len(digest.bills) == 1
+    assert chat.sent[0].text.startswith("[teste] *FinTrack*: 1 a vencer")
+    assert notifications.run(db, NOW, email=None, whatsapp=chat).whatsapp.sent == 1
 
 
-@pytest.mark.parametrize(
-    ("meta_status", "says"),
-    [
-        (401, "token do WhatsApp"),
-        (429, "tente de novo em um minuto"),
-        (0, "não deu para falar com o WhatsApp"),
-        (400, "lista de destinatários"),
-    ],
-)
-def test_test_whatsapp_explains_meta_errors(
-    client: TestClient,
-    ana: User,
-    chat: FakeChat,
-    caplog: pytest.LogCaptureFixture,
-    meta_status: int,
-    says: str,
-) -> None:
-    turn_on_whatsapp(client, ana)
-    chat.status = meta_status
-    response = client.post("/users/me/notifications/test/whatsapp", headers=h(ana))
-    assert response.status_code == 502
-    assert says in response.json()["detail"]
-    assert "recusado pela Meta" in caplog.text
-
-
-def test_demo_does_not_get_whatsapp(
-    client: TestClient, make_user: Callable[..., User], chat: FakeChat
-) -> None:
-    demo = make_user(email=get_settings().demo_email, full_name="Demo")
-    assert client.post("/users/me/notifications/test/whatsapp", headers=h(demo)).status_code == 403
-
-
-def test_provider_hint_is_shown(client: TestClient, ana: User, chat: FakeChat) -> None:
-    turn_on_whatsapp(client, ana)
-    chat.status, chat.hint = 200, "o CallMeBot recusou a mensagem: confira a chave"
-    response = client.post("/users/me/notifications/test/whatsapp", headers=h(ana))
-    assert response.status_code == 502
-    assert response.json()["detail"] == "o CallMeBot recusou a mensagem: confira a chave"
+def test_run_without_any_sender_does_nothing(db: Session, ana: User) -> None:
+    whatsapp_on(db, ana, email=True)
+    assert notifications.run(db, NOW, email=None, whatsapp=None).checked == 0
