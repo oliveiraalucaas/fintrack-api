@@ -320,3 +320,14 @@ def test_no_history_before_the_first_import(
 
     assert not [m for m in app.markdown if m.value == "**Importações feitas**"]
     assert not [b for b in app.button if b.label == "Desfazer esta importação"]
+
+
+def test_template_download_is_offered_without_fetching_it_up_front(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    app = open_page(run(as_member(logged_in(AppTest.from_file(APP)))), "Planejamento")
+
+    labels = [b.proto.label for b in app.get("download_button")]
+    assert "Baixar modelo de planilha" in labels
+    # o arquivo só é pedido à API no clique
+    assert not [c for c in fake_api.calls if c[1] == "/planning/import/template"]
