@@ -30,7 +30,7 @@ API REST de finanças pessoais em **Python + FastAPI**. Você importa o extrato 
   - **Demo compartilhado**: a conta demo é editora da "Casa", com conta conjunta, gastos lançados pelas duas pessoas e o salário de cada uma. Como ela é pública, não cria, altera nem sai de workspaces e não participa de convites (403), para um visitante não estragar o demo dos outros
 - **Exclusão de conta** (`DELETE /users/me`): apaga a conta e os workspaces de que ela é dona, com todos os dados em cascata, além do contador de login por e-mail. Quem é dono de um workspace com outros membros precisa transferir a posse antes (409), e a conta demo é protegida. [Política de privacidade](https://fintrack-api-psi.vercel.app/privacidade) e [termos de uso](https://fintrack-api-psi.vercel.app/termos) servidos pela própria API
 - **Painel da administração do sistema** (`GET /admin/stats`): totais gerais (contas, contas novas, workspaces, compartilhados, lançamentos, transações e importações), sem a demo pública e sem nenhum nome, e-mail ou valor. Liberado para quem entra com o **Google** usando um e-mail de `ADMIN_EMAILS`; na interface, aparece a página **Admin**
-- **Resumo diário por e-mail e WhatsApp** (`/users/me/notifications`): quem liga os avisos recebe, por volta das 8h, as contas que vencem nos próximos dias (1 a 7, padrão 3), as atrasadas e as metas estouradas, de todos os seus workspaces. A **Vercel Cron** chama `GET /cron/notifications` uma vez por dia com `CRON_SECRET`; cada aviso fica registrado, então nada se repete, e um envio que falhou volta no dia seguinte. O envio é pelo **Resend**, com link de "parar de receber" (pede confirmação, e o descadastro de um clique do Gmail funciona) e um botão de e-mail de teste. O mesmo resumo pode ir pelo **WhatsApp** (Cloud API oficial da Meta), num modelo de mensagem aprovado com duas variáveis (o primeiro nome e o resumo numa linha), com botão de teste próprio. Cada canal tem o seu registro do que já foi avisado, então uma falha no WhatsApp não segura o e-mail. Como o projeto é de portfólio, sem domínio próprio e com o número de teste da Meta, o envio fica restrito às contas de `EMAIL_ALLOWLIST`
+- **Resumo diário por e-mail e WhatsApp** (`/users/me/notifications`): quem liga os avisos recebe, por volta das 8h, as contas que vencem nos próximos dias (1 a 7, padrão 3), as atrasadas e as metas estouradas, de todos os seus workspaces. A **Vercel Cron** chama `GET /cron/notifications` uma vez por dia com `CRON_SECRET`; cada aviso fica registrado, então nada se repete, e um envio que falhou volta no dia seguinte. O envio é pelo **Resend**, com link de "parar de receber" (pede confirmação, e o descadastro de um clique do Gmail funciona) e um botão de e-mail de teste. O mesmo resumo pode ir pelo **WhatsApp**, com botão de teste próprio. O envio é pelo **CallMeBot**, que manda mensagens só para o dono da chave: basta mandar uma mensagem para o robô e colar a chave. A **Cloud API oficial da Meta** também está pronta, num modelo de mensagem aprovado com duas variáveis, e fica guardada para uma retomada (`WHATSAPP_PROVIDER=meta`). Cada canal tem o seu registro do que já foi avisado, então uma falha no WhatsApp não segura o e-mail. Como o projeto é de portfólio e não tem domínio próprio, o envio fica restrito às contas de `EMAIL_ALLOWLIST`
 - **Rate limiting**: login (10/min por IP e 30 a cada 15 min por e-mail), cadastro (5/h por IP) e importação (30/h por usuário), com resposta 429 e `Retry-After`
 - **Contas e transações**: CRUD com saldo calculado, filtros (período, conta, categoria, receita/despesa, busca) e paginação
 - **Importação de extratos**:
@@ -168,7 +168,8 @@ tests/                # pytest num Postgres real
 | `CHECK` no banco: toda conta tem senha ou Google | Nenhuma conta fica sem jeito de entrar |
 | Resumo diário com registro do que já foi avisado (`notification_logs`, único por pessoa, item e vencimento) | A Cron pode rodar de novo sem repetir e-mail, e uma conta adiada volta a ser avisada |
 | Registro de avisos separado por canal (e-mail, WhatsApp) | Um canal que falhou volta no dia seguinte sem repetir o que o outro já mandou |
-| WhatsApp por modelo aprovado, com o resumo numa variável de uma linha | Fora da janela de 24 h de conversa a Meta só aceita modelos, e uma variável não pode ter quebra de linha |
+| WhatsApp pelo CallMeBot, com a Cloud API da Meta guardada como alternativa | Para avisar só o dono do projeto, o CallMeBot pede um passo (mandar uma mensagem para o robô); a Meta pede app, portfólio empresarial e modelo aprovado, porque fora da janela de 24 h de conversa ela só aceita modelos |
+| A chave do CallMeBot vai na URL e nunca entra em mensagem de erro ou log | A API do CallMeBot só aceita a chave na query string |
 | O link de descadastro pede confirmação; só o `POST` desliga | Leitores de e-mail abrem os links para checar segurança e descadastrariam a pessoa sem querer |
 | Os dados pertencem ao **workspace**, não ao usuário; quem lançou fica em `created_by_id` com `SET NULL` | Um casal divide o mesmo ambiente, e se uma pessoa excluir a conta o que ela lançou no workspace do outro continua lá |
 | Papel checado numa dependência do FastAPI (`EditorWorkspace`), e um teste percorre **todas** as rotas de escrita do OpenAPI como leitor | Uma rota nova que esquecer a checagem quebra o CI |
@@ -250,9 +251,11 @@ Os previews estão desativados (`ignoreCommand` em `vercel.json`): a validação
 | `RESEND_API_KEY` | Chave do Resend para o resumo diário. Sem ela, nada é enviado e o botão de teste fica desligado |
 | `EMAIL_FROM` | Remetente (padrão: `FinTrack <onboarding@resend.dev>`, o de testes do Resend, que só entrega para o e-mail da conta Resend) |
 | `EMAIL_ALLOWLIST` | Se tiver e-mails (separados por vírgula), só essas contas recebem avisos, por e-mail ou WhatsApp (padrão: vazio, todos que ligarem os avisos) |
-| `WHATSAPP_TOKEN` / `WHATSAPP_PHONE_NUMBER_ID` | Token e ID do número da Cloud API do WhatsApp (Meta). Sem os dois, nada vai pelo WhatsApp |
-| `WHATSAPP_TEMPLATE` / `WHATSAPP_TEMPLATE_LANG` | Modelo de mensagem aprovado (padrão: `fintrack_resumo`, `pt_BR`). Com `hello_world`, manda o modelo pronto do número de teste, sem variáveis |
-| `WHATSAPP_API_VERSION` | Versão da Graph API (padrão: `v23.0`) |
+| `WHATSAPP_PROVIDER` | `callmebot` (padrão) ou `meta` |
+| `CALLMEBOT_APIKEY` | Chave do CallMeBot (chega pelo WhatsApp depois de mandar "I allow callmebot to send me messages" para o robô). Sem ela, nada vai pelo WhatsApp |
+| `WHATSAPP_TOKEN` / `WHATSAPP_PHONE_NUMBER_ID` | Só com `meta`: token e ID do número da Cloud API |
+| `WHATSAPP_TEMPLATE` / `WHATSAPP_TEMPLATE_LANG` | Só com `meta`: modelo de mensagem aprovado (padrão: `fintrack_resumo`, `pt_BR`). Com `hello_world`, manda o modelo pronto do número de teste, sem variáveis |
+| `WHATSAPP_API_VERSION` | Só com `meta`: versão da Graph API (padrão: `v23.0`) |
 | `CRON_SECRET` | Segredo que a Vercel Cron manda em `Authorization: Bearer`; sem ele, `GET /cron/notifications` fica fechado |
 | `PUBLIC_API_URL` / `PUBLIC_APP_URL` | Endereços usados nos links do e-mail (padrão: os de produção) |
 
@@ -286,7 +289,7 @@ Os previews estão desativados (`ignoreCommand` em `vercel.json`): a validação
 - [x] Repaginação da interface (tema próprio, gráficos ECharts, edição na própria tela e primeiros passos)
 - [x] Fluxo com menos idas e vindas: tela Hoje, botão Adicionar único, mês global, importação que termina o trabalho, Painel clicável e guia Como usar
 - [x] Resumo diário por e-mail (contas a vencer, atrasadas e metas estouradas)
-- [x] Resumo também pelo WhatsApp (API oficial da Meta)
+- [x] Resumo também pelo WhatsApp (CallMeBot; a Cloud API da Meta está pronta para quando os avisos forem para outras pessoas)
 - [ ] Confirmar o número do WhatsApp por código antes de abrir os avisos para todos
 
 ## Licença

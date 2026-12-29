@@ -20,7 +20,7 @@ from app.schemas.notification import (
 from app.services import notifications
 from app.services import rate_limit as rate_limits
 from app.services.email import EmailError, EmailSender, ResendSender
-from app.services.whatsapp import MetaSender, WhatsAppError, WhatsAppSender
+from app.services.whatsapp import CallMeBotSender, MetaSender, WhatsAppError, WhatsAppSender
 
 router = APIRouter(tags=["notificações"])
 logger = logging.getLogger(__name__)
@@ -52,8 +52,11 @@ def provider_error(exc: EmailError) -> str:
 
 
 def get_whatsapp_sender() -> WhatsAppSender | None:
-    """A Cloud API da Meta, quando o token e o número estão configurados."""
+    """O CallMeBot (padrão) ou a Cloud API da Meta, quando a chave ou o token estão
+    configurados."""
     settings = get_settings()
+    if settings.whatsapp_provider == "callmebot":
+        return CallMeBotSender(settings.callmebot_apikey) if settings.callmebot_apikey else None
     if not settings.whatsapp_token or not settings.whatsapp_phone_number_id:
         return None
     return MetaSender(
@@ -121,13 +124,15 @@ def send_test_email(db: DbSession, user: CurrentUser, sender: Sender, now: Now) 
 
 
 def whatsapp_error(exc: WhatsAppError) -> str:
-    """O motivo da Meta em palavras de gente (o detalhe técnico vai para o log)."""
+    """O motivo do provedor em palavras de gente (o detalhe técnico vai para o log)."""
+    if exc.hint:
+        return exc.hint
     if exc.status == 401:
         return "a Meta recusou o token do WhatsApp: ele pode ter vencido (o temporário dura 24 h)"
     if exc.status == 429:
         return "a Meta recebeu pedidos demais agora; tente de novo em um minuto"
     if exc.status is None:
-        return "não deu para falar com a Meta; tente de novo daqui a pouco"
+        return "não deu para falar com o WhatsApp; tente de novo daqui a pouco"
     return (
         "a Meta recusou a mensagem: confira se o número está na lista de destinatários do "
         "número de teste e se o modelo de mensagem já foi aprovado"

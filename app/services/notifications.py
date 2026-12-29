@@ -329,29 +329,40 @@ def render(user: User, digest: Digest, today: dt.date, *, test: bool = False) ->
 def render_whatsapp(
     user: User, digest: Digest, today: dt.date, *, test: bool = False
 ) -> WhatsAppMessage:
-    """As duas variáveis do modelo `fintrack_resumo`: o primeiro nome e o resumo numa linha
-    (a Meta não aceita quebra de linha dentro de uma variável)."""
+    """A mensagem inteira, com uma linha por item (CallMeBot), e as duas variáveis do modelo
+    `fintrack_resumo` da Meta: o primeiro nome e o resumo numa linha só (a Meta não aceita
+    quebra de linha dentro de uma variável)."""
+    if user.whatsapp_number is None:  # pragma: no cover - quem chama confere antes
+        raise ValueError("sem número de WhatsApp")
     show_workspace = len({i.workspace for i in digest.items}) > 1
 
     def where(workspace: str) -> str:
         return f", {workspace}" if show_workspace else ""
 
-    items = [
+    bills = [
         f"{b.description} {brl(b.amount)} ({_when(b, today)}{where(b.workspace)})"
         for b in digest.bills
-    ] + [
-        f"meta {o.category} {brl(o.spent)} de {brl(o.limit)}{where(o.workspace)}"
-        for o in digest.budgets
     ]
-    summary = headline(digest)
+    over = [
+        f"{o.category} {brl(o.spent)} de {brl(o.limit)}{where(o.workspace)}" for o in digest.budgets
+    ]
+    prefix = "[teste] " if test else ""
+    first_name = user.full_name.split()[0] if user.full_name.strip() else "tudo bem"
+
+    lines = [f"{prefix}*FinTrack*: {headline(digest)}"]
+    if bills:
+        lines += ["", "*Contas a pagar*", *(f"• {line}" for line in bills)]
+    if over:
+        lines += ["", "*Metas estouradas neste mês*", *(f"• {line}" for line in over)]
+    lines += ["", f"Abrir o FinTrack: {get_settings().public_app_url}/hoje"]
+
+    summary = prefix + headline(digest)
+    items = bills + [f"meta {line}" for line in over]
     if items:
         summary += ". " + "; ".join(items)
-    if test:
-        summary = "[teste] " + summary
-    if user.whatsapp_number is None:  # pragma: no cover - quem chama confere antes
-        raise ValueError("sem número de WhatsApp")
-    first_name = user.full_name.split()[0] if user.full_name.strip() else "tudo bem"
-    return WhatsAppMessage(to=user.whatsapp_number, params=(first_name, summary))
+    return WhatsAppMessage(
+        to=user.whatsapp_number, text="\n".join(lines), params=(first_name, summary)
+    )
 
 
 def can_receive(user: User) -> bool:

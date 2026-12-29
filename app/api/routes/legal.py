@@ -108,9 +108,9 @@ políticas.</p>
 <p>Os avisos por e-mail são enviados pelo <a href="https://resend.com">Resend</a>, que recebe
 o seu e-mail, o seu nome e o conteúdo do aviso (descrição e valor das contas e metas) só para
 fazer a entrega. Todo e-mail tem um link para parar de receber.</p>
-<p>Os avisos pelo WhatsApp são enviados pela <a href="https://www.whatsapp.com/legal/business-policy">plataforma
-WhatsApp Business da Meta</a>, que recebe o seu número, o seu primeiro nome e o resumo do
-aviso só para fazer a entrega. Para parar, desligue em Configurações &gt; Minha conta.</p>
+<p>Os avisos pelo WhatsApp são enviados pelo <a href="https://www.callmebot.com">CallMeBot</a>,
+que recebe o seu número e o texto do aviso (descrição e valor das contas e metas) só para
+fazer a entrega pelo WhatsApp. Para parar, desligue em Configurações &gt; Minha conta.</p>
 
 <h2>Cookies</h2>
 <p>Usamos só o necessário para o login funcionar: ao entrar com o Google, a interface guarda
