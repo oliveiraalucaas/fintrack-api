@@ -1339,6 +1339,14 @@ def transaction_fix_section(
         )
         tx = by_id[target]
         amount = abs(float(tx["amount"]))
+        # contas do mês da transação que ela pode ter pago (gasto paga despesa; receita,
+        # entrada ou a receber)
+        spent = float(tx["amount"]) < 0
+        payable = {
+            e["id"]: f"{ENTRY_KIND_TEXT[e['kind']]} · {entry_label(e)}"
+            for e in call(client().get, "/planning/entries", month=tx["date"][:7])
+            if (e["kind"] == "expense") == spent
+        }
         with st.form(f"tx-fix-{target}", border=False):
             description = st.text_input("Descrição", value=tx["description"])
             left, right = st.columns(2)
@@ -1361,6 +1369,16 @@ def transaction_fix_section(
                 format_func=account_names.__getitem__,
             )
             notes = st.text_area("Observações", value=tx.get("notes") or "", height=68)
+            linked = tx.get("planned_entry_id")
+            link_options = [None, *payable]
+            link = st.selectbox(
+                "Pagou qual conta do mês?",
+                link_options,
+                index=link_options.index(linked) if linked in link_options else 0,
+                format_func=lambda e: "Nenhuma (gasto avulso)" if e is None else payable[e],
+                help="Ligada, a conta fica paga com o valor desta transação e o mesmo gasto "
+                "não conta duas vezes em Meu mês.",
+            )
             saved = st.form_submit_button("Salvar correção", type="primary", icon=":material/save:")
         if saved:
             if not description.strip():
@@ -1373,6 +1391,7 @@ def transaction_fix_section(
                 amount=value,
                 income=kind == "Receita",
                 notes=notes,
+                planned_entry_id=link,
             ):
                 call(client().patch, f"/transactions/{target}", changes)
                 keep_choice("tx-fix", target)
@@ -1541,6 +1560,16 @@ def import_followup(result: dict[str, Any]) -> None:
         if not result["imported_count"]:
             st.caption("Nada novo neste arquivo: tudo já estava importado.")
             return
+        linkable = call(client().get, "/planning/matches", month=selected_month())
+        if linkable:
+            hint = st.container(horizontal=True, vertical_alignment="center")
+            hint.info(
+                f"{len(linkable)} transação(ões) deste extrato parecem pagar contas de "
+                f"{month_label(selected_month())}. Ligue em Meu mês para não contar duas vezes.",
+                icon=":material/link:",
+            )
+            if hint.button("Revisar em Meu mês", key="import-matches"):
+                st.switch_page(st.session_state["nav_pages"]["meu-mes"])
         pending = import_uncategorized(result["id"], result["account_id"])
         if not pending:
             st.success(
@@ -1892,6 +1921,7 @@ def planning_page() -> None:
     )
 
     salary_section(month)
+    matches_section(month)
 
     # todos os lançamentos do mês, pagos ou não: as entradas e a correção usam esta lista
     entries = list(call(api.get, "/planning/entries", month=month))
@@ -1916,6 +1946,66 @@ def planning_page() -> None:
     if can_edit():
         entry_fix_section(entries)
         sheet_import_section(expanded=not months)  # sem nada lançado, a planilha é o atalho
+
+
+def matches_section(month: str) -> None:
+    """Contas do mês que o extrato parece ter pago: ligar evita contar o gasto duas vezes.
+
+    O lugar fica sempre ocupado (vazio quando não há o que ligar): assim as seções abaixo
+    não mudam de posição quando ele some."""
+    box = st.container(key="matches")
+    if not can_edit():
+        return
+    found = call(client().get, "/planning/matches", month=month)
+    if not found:
+        return
+    with box.container(border=True):
+        st.markdown(f"**O extrato parece ter pago {len(found)} conta(s) deste mês**")
+        st.caption(
+            "Ligar marca a conta como paga com o valor do extrato, e o mesmo gasto não conta "
+            "duas vezes. O que não for ligado continua como gasto avulso."
+        )
+        # o que importa primeiro, para caber na tela do celular: qual conta e quanto
+        frame = pd.DataFrame(
+            {
+                "Ligar": [True] * len(found),
+                "Conta do mês": [m["entry_description"] for m in found],
+                "Valor": [brl(abs(float(m["transaction_amount"]))) for m in found],
+                "Do extrato": [
+                    f"{dt.date.fromisoformat(m['transaction_date']).strftime('%d/%m')} · "
+                    f"{m['transaction_description']}"
+                    for m in found
+                ],
+                "Previsto": [brl(m["entry_amount"]) for m in found],
+                "Por quê": [m["reason"] for m in found],
+            }
+        )
+        ids = [(m["transaction_id"], m["entry_id"]) for m in found]
+        edited = st.data_editor(
+            frame,
+            hide_index=True,
+            width="stretch",
+            disabled=[c for c in frame.columns if c != "Ligar"],
+            key="matches-" + hashlib.sha256(str(ids).encode()).hexdigest()[:12],
+            column_config={
+                "Ligar": st.column_config.CheckboxColumn("Ligar", width="small"),
+                "Conta do mês": st.column_config.TextColumn(width=120),
+                "Valor": st.column_config.TextColumn(width=100),
+                "Do extrato": MEDIUM,
+            },
+        )
+        chosen = [ids[i] for i in range(len(found)) if bool(edited["Ligar"].iloc[i])]
+        if st.button(
+            f"Ligar {len(chosen)} conta(s)",
+            type="primary",
+            icon=":material/link:",
+            disabled=not chosen,
+            key="matches-accept",
+        ):
+            pairs = [{"transaction_id": t, "entry_id": e} for t, e in chosen]
+            call(client().post, "/planning/matches", {"pairs": pairs})
+            st.toast(f"{len(chosen)} conta(s) ligada(s) ao extrato")
+            st.rerun()
 
 
 def expenses_section(data: dict[str, Any]) -> None:

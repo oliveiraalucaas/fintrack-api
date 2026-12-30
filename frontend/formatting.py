@@ -165,10 +165,14 @@ def transaction_changes(
     amount: float | None,
     income: bool,
     notes: str,
+    planned_entry_id: int | None = None,
 ) -> dict[str, Any]:
     """Só o que mudou na transação, no formato do PATCH. O valor vem sem sinal e o tipo
-    (despesa ou receita) decide o sinal, como no formulário de lançar."""
+    (despesa ou receita) decide o sinal, como no formulário de lançar. `planned_entry_id`
+    é a conta do mês que ela pagou (None solta)."""
     changes: dict[str, Any] = {}
+    if planned_entry_id != transaction.get("planned_entry_id"):
+        changes["planned_entry_id"] = planned_entry_id
     if account_id != transaction["account_id"]:
         changes["account_id"] = account_id
     if date.isoformat() != transaction["date"]:
