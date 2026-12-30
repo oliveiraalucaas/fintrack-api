@@ -2,13 +2,18 @@
 
 O Streamlit guarda a sessão só na memória da aba: recarregar começa uma sessão nova, vazia.
 Quem entra com o Google volta sozinho (o Streamlit guarda o cookie do Google), mas quem
-entra com senha caía de novo no login. Aqui o token da API vai para um cookie do navegador
-(que expira junto com o token) e, numa sessão nova, é lido de volta com
-`st.context.cookies`.
+entra com senha caía de novo no login. Aqui o token da API fica num cookie do navegador,
+que vence junto com o token.
 
-O Streamlit lê cookies, mas não grava: a gravação é um componente v2 sem nada na tela que
-só ajusta `document.cookie`. O token entra pelo `data` (nunca no HTML ou no JS) e é
-codificado antes de ir para o cookie.
+Tudo passa por um componente v2 sem nada na tela, que roda na própria página:
+- logado, grava o token no cookie;
+- depois de sair (ou com o token vencido), apaga o cookie;
+- na tela de login, lê o cookie e devolve o token para o Python, uma vez por carregamento
+  da página.
+
+A leitura é feita no navegador, e não com `st.context.cookies`, porque no Streamlit
+Community Cloud o cookie não chega ao app (o proxy não o repassa). O token entra pelo `data`
+(nunca no HTML ou no JS) e é codificado antes de ir para o cookie.
 """
 
 import base64
@@ -16,7 +21,6 @@ import binascii
 import json
 import time
 from pathlib import Path
-from typing import Any
 
 import streamlit as st
 
@@ -25,12 +29,24 @@ NAME = "fintrack_session"
 
 _JS = """\
 export default function (component) {
-  const { data } = component
+  const { data, setTriggerValue } = component
   if (!data || !data.name) return
   const secure = window.location.protocol === "https:" ? "; Secure" : ""
-  const value = data.token ? encodeURIComponent(data.token) : ""
-  const maxAge = data.token ? Math.max(0, Math.floor(data.max_age)) : 0
-  document.cookie = `${data.name}=${value}; Path=/; Max-Age=${maxAge}; SameSite=Lax${secure}`
+  const write = (value, maxAge) => {
+    document.cookie = `${data.name}=${value}; Path=/; Max-Age=${maxAge}; SameSite=Lax${secure}`
+  }
+  if (data.mode === "write") {
+    write(encodeURIComponent(data.token), Math.max(0, Math.floor(data.max_age)))
+  } else if (data.mode === "erase") {
+    write("", 0)
+  } else if (data.mode === "read" && !window.__fintrackSessionRead) {
+    // uma vez por carregamento: se o token não servir, a página não fica mandando de novo
+    window.__fintrackSessionRead = true
+    const prefix = `${data.name}=`
+    const found = document.cookie.split("; ").find((c) => c.startsWith(prefix))
+    const value = found ? decodeURIComponent(found.slice(prefix.length)) : ""
+    if (value) setTriggerValue("saved", value)
+  }
 }
 """
 
@@ -51,39 +67,22 @@ def seconds_left(token: str, now: float | None = None) -> int:
     return max(0, int(expires - (time.time() if now is None else now)))
 
 
-def saved_token() -> str | None:
-    """O token guardado no navegador, como chegou no carregamento da página."""
-    try:
-        value: Any = st.context.cookies.get(NAME)
-    except Exception:  # fora de uma sessão do navegador (testes, scripts)
-        return None
-    return value if isinstance(value, str) and value else None
-
-
-def remember(token: str) -> None:
-    """Grava o token no cookie. Desenhado a cada execução logada: sem nada na tela e
-    idempotente, e não some se a página for reexecutada logo depois do login."""
-    _COOKIE(
-        key="session-cookie",
-        data={"name": NAME, "token": token, "max_age": seconds_left(token)},
-        height=0,
-    )
-
-
 def forget() -> None:
-    """Pede para apagar o cookie (chamar depois de limpar a sessão, ao sair)."""
-    st.session_state["_cookie_forget"] = True
+    """Apaga o cookie nas próximas execuções (chamar depois de limpar a sessão, ao sair).
+
+    Vale até a página recarregar: nesta aba, o login não volta sozinho."""
+    st.session_state["_cookie_erase"] = True
 
 
-def note_forget() -> None:
-    """Registra o pedido de apagar. A página continua vendo o cookie antigo em
-    `st.context.cookies` até recarregar, então ele fica marcado como ignorado para não
-    entrar de novo sozinho."""
-    if st.session_state.pop("_cookie_forget", False):
-        st.session_state["_cookie_ignored"] = saved_token() or ""
-
-
-def erase() -> None:
-    """Deslogado depois de sair (ou com o token vencido): apaga o cookie do navegador."""
-    if "_cookie_ignored" in st.session_state:
-        _COOKIE(key="session-cookie", data={"name": NAME, "token": ""}, height=0)
+def sync(token: str | None) -> str | None:
+    """Desenha o componente uma vez por execução e devolve o token lido do navegador
+    (só na tela de login, na execução em que ele chegou)."""
+    if token:
+        data = {"name": NAME, "mode": "write", "token": token, "max_age": seconds_left(token)}
+    elif st.session_state.get("_cookie_erase"):
+        data = {"name": NAME, "mode": "erase"}
+    else:
+        data = {"name": NAME, "mode": "read"}
+    result = _COOKIE(key="session-cookie", data=data, height=0, on_saved_change=lambda: None)
+    saved = getattr(result, "saved", None) if data["mode"] == "read" else None
+    return saved if isinstance(saved, str) and saved else None
