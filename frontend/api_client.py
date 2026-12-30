@@ -106,8 +106,11 @@ class FinTrackClient:
     def patch(self, path: str, json: Any = None) -> Any:
         return self._request("PATCH", path, json=json).json()
 
-    def delete(self, path: str) -> Any:
-        response = self._request("DELETE", path)
+    def delete(self, path: str, **params: Any) -> Any:
+        clean = {k: v for k, v in params.items() if v is not None}
+        response = (
+            self._request("DELETE", path, params=clean) if clean else self._request("DELETE", path)
+        )
         return response.json() if response.content else None
 
     def download(self, path: str, **params: Any) -> bytes:

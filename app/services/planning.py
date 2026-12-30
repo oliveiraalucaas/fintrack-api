@@ -124,9 +124,15 @@ def create_series(
 
 def update_entry(db: Session, entry: PlannedEntry, data: PlannedEntryUpdate) -> PlannedEntry:
     changes = data.model_dump(exclude_unset=True)
+    # voltar para pendente com o valor real vazio desfaz um "paguei" lançado por engano
+    undo_paid = changes.get("status") == PlannedStatus.PENDING and (
+        "actual_amount" in changes and changes["actual_amount"] is None
+    )
     for field in ("status", "due_date", "description", "expected_amount", "actual_amount"):
         if changes.get(field) is None:
             changes.pop(field, None)  # null nesses campos não apaga nada
+    if undo_paid:
+        changes["actual_amount"] = None
     if changes.get("category_id") is not None:
         _check_category(db, entry.workspace_id, changes["category_id"], entry.kind)
     if entry.kind == PlannedKind.RECEIVABLE and "person" in changes and not changes["person"]:

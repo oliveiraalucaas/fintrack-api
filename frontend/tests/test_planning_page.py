@@ -47,7 +47,10 @@ def test_planning_shows_spreadsheet_cards(
     assert widths["Descrição"] == 150
     assert widths["Valor"] == widths["Previsto"] == 100
     assert widths["Status"] == "small"
-    receivables = app.dataframe[1].value
+    incomes = app.dataframe[1].value  # entradas lançadas, além do salário fixo
+    assert list(incomes["Descrição"]) == ["Freela"]
+    assert list(incomes["Valor"]) == ["R$ 900,00"]
+    receivables = app.dataframe[2].value
     assert list(receivables.columns)[:2] == ["Pessoa", "Valor"]
     assert list(receivables["Pessoa"]) == ["Bruno"]
     assert not app.error
@@ -247,7 +250,7 @@ def test_add_button_opens_on_the_month_bill(
     assert picker.value == "conta"  # no Planejamento, o mais provável é uma conta do mês
     assert any(t.label == "Pessoa (opcional)" for t in app.text_input)
     tabs = [t.label for t in app.tabs]
-    assert tabs[:3] == ["Despesas (2)", "A receber (1)", "Evolução do saldo"]
+    assert tabs[:4] == ["Despesas (2)", "Entradas (1)", "A receber (1)", "Evolução do saldo"]
 
 
 def test_reader_gets_no_add_button(

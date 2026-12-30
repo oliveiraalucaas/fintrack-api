@@ -1293,14 +1293,92 @@ def transactions_list() -> None:
         return
     ids = list(frame["id"])
     category_table(shown, ids, names, "tx")
-    with st.expander("Excluir uma transação"):
+    transaction_fix_section(result["items"], shown, account_names)
+
+
+def keep_choice(key: str, value: Any) -> None:
+    """Depois de corrigir, o nome do item na lista muda. O navegador guarda o nome antigo
+    e, no próximo clique em qualquer widget, mandaria um valor que não existe mais: o
+    Streamlit voltaria a seleção para o primeiro item (e "Excluir" pegaria o item errado).
+    Gravar a escolha de novo faz o navegador trocar o nome guardado pelo novo. O widget já
+    foi desenhado nesta execução, então a escolha fica guardada para a próxima."""
+    st.session_state[f"_keep_{key}"] = value
+
+
+def restore_choice(key: str, options: list[Any]) -> None:
+    """Aplica a escolha guardada por `keep_choice`, antes de desenhar o widget."""
+    if (value := st.session_state.pop(f"_keep_{key}", None)) in options:
+        st.session_state[key] = value
+
+
+def transaction_fix_section(
+    items: list[dict[str, Any]], shown: pd.DataFrame, account_names: dict[int, str]
+) -> None:
+    """Corrigir conta, data, descrição, valor ou observações de uma transação, ou excluí-la.
+    A categoria se troca direto na tabela."""
+    panel = st.expander(
+        "Corrigir ou excluir uma transação",
+        icon=":material/edit:",
+        key="tx-fix-panel",
+        on_change="rerun",
+    )
+    with panel:
+        if not panel.open:  # fechado: nada a montar
+            return
+        by_id = {t["id"]: t for t in items}
         labels = {
-            i: f"{shown['Data'].iloc[n]} · {shown['Descrição'].iloc[n]} · {shown['Valor'].iloc[n]}"
-            for n, i in enumerate(ids)
+            t["id"]: f"{shown['Data'].iloc[n]} · {shown['Descrição'].iloc[n]} · "
+            f"{shown['Valor'].iloc[n]}"
+            for n, t in enumerate(items)
         }
-        target = st.selectbox("Transação", ids, format_func=labels.__getitem__, key="tx-delete")
-        sure = st.checkbox("Confirmo a exclusão", key="tx-delete-sure")
-        if st.button("Excluir", icon=":material/delete:", disabled=not sure):
+        restore_choice("tx-fix", list(by_id))
+        target = st.selectbox(
+            "Transação", list(by_id), format_func=labels.__getitem__, key="tx-fix"
+        )
+        tx = by_id[target]
+        amount = abs(float(tx["amount"]))
+        with st.form(f"tx-fix-{target}", border=False):
+            description = st.text_input("Descrição", value=tx["description"])
+            left, right = st.columns(2)
+            kind = left.segmented_control(
+                "Tipo",
+                ["Despesa", "Receita"],
+                default="Receita" if float(tx["amount"]) > 0 else "Despesa",
+                required=True,
+            )
+            value = right.number_input("Valor (R$)", min_value=0.01, value=amount, step=1.0)
+            left, right = st.columns(2)
+            day = left.date_input(
+                "Data", value=dt.date.fromisoformat(tx["date"]), format="DD/MM/YYYY"
+            )
+            options = list(account_names)
+            account = right.selectbox(
+                "Conta",
+                options,
+                index=options.index(tx["account_id"]) if tx["account_id"] in options else 0,
+                format_func=account_names.__getitem__,
+            )
+            notes = st.text_area("Observações", value=tx.get("notes") or "", height=68)
+            saved = st.form_submit_button("Salvar correção", type="primary", icon=":material/save:")
+        if saved:
+            if not description.strip():
+                st.error("A descrição não pode ficar vazia.")
+            elif changes := formatting.transaction_changes(
+                tx,
+                account_id=account,
+                date=day,
+                description=description,
+                amount=value,
+                income=kind == "Receita",
+                notes=notes,
+            ):
+                call(client().patch, f"/transactions/{target}", changes)
+                keep_choice("tx-fix", target)
+                st.toast("Transação corrigida")
+                st.rerun()
+        st.divider()
+        sure = st.checkbox(f"Quero excluir: {labels[target]}", key=f"tx-delete-sure-{target}")
+        if st.button("Excluir transação", icon=":material/delete:", disabled=not sure):
             call(client().delete, f"/transactions/{target}")
             st.toast("Transação excluída")
             st.rerun()
@@ -1859,21 +1937,28 @@ def planning_page() -> None:
 
     salary_section(month)
 
-    expenses_tab, receivables_tab, balance_tab = st.tabs(
+    # todos os lançamentos do mês, pagos ou não: as entradas e a correção usam esta lista
+    entries = list(call(api.get, "/planning/entries", month=month))
+    incomes = [e for e in entries if e["kind"] == "income"]
+    expenses_tab, incomes_tab, receivables_tab, balance_tab = st.tabs(
         [
             f"Despesas ({len(data['expenses'])})",
+            f"Entradas ({len(incomes)})",
             f"A receber ({len(data['receivables'])})",
             "Evolução do saldo",
         ]
     )
     with expenses_tab:
         expenses_section(data)
+    with incomes_tab:
+        incomes_section(incomes)
     with receivables_tab:
         receivables_section(data)
     with balance_tab:
         balance_section(data, month)
 
     if can_edit():
+        entry_fix_section(entries)
         sheet_import_section(expanded=not months)  # sem nada lançado, a planilha é o atalho
 
 
@@ -1940,6 +2025,140 @@ def expenses_section(data: dict[str, Any]) -> None:
                 payload["actual_amount"] = money(actual)
             call(client().patch, f"/planning/entries/{by_label[chosen]['id']}", payload)
             st.toast("Marcado como pago")
+            st.rerun()
+
+
+def incomes_section(incomes: list[dict[str, Any]]) -> None:
+    """Entradas lançadas no planejamento (o salário fixo fica à parte, no topo)."""
+    if not incomes:
+        st.info("Nenhuma entrada lançada neste mês além do salário fixo.")
+        return
+    table(entries_frame(incomes), alt="Entradas do mês, com valor, status e data")
+
+
+ENTRY_KIND_TEXT = {"expense": "Despesa", "income": "Entrada", "receivable": "A receber"}
+RECEIVED_TEXT = {"pending": "Pendente", "paid": "Recebido"}
+
+
+def entry_fix_section(entries: list[dict[str, Any]]) -> None:
+    """Corrigir qualquer campo de um lançamento do mês, ou excluí-lo (só esta parcela ou
+    a compra toda)."""
+    panel = st.expander(
+        "Corrigir ou excluir um lançamento",
+        icon=":material/edit:",
+        key="entry-fix-panel",
+        on_change="rerun",
+    )
+    with panel:
+        if not panel.open:  # fechado: nem busca as categorias
+            return
+        if not entries:
+            st.caption("Nada lançado neste mês.")
+            return
+        by_id = {e["id"]: e for e in entries}
+        restore_choice("entry-fix", list(by_id))
+        target = st.selectbox(
+            "Lançamento",
+            list(by_id),
+            format_func=lambda i: f"{ENTRY_KIND_TEXT[by_id[i]['kind']]} · {entry_label(by_id[i])}",
+            key="entry-fix",
+        )
+        entry = by_id[target]
+        receivable = entry["kind"] == "receivable"
+        cats = {
+            c["id"]: c["name"]
+            for c in call(client().get, "/categories")
+            if c.get("kind") == ("income" if entry["kind"] == "income" else "expense")
+        }
+        status_text = RECEIVED_TEXT if receivable or entry["kind"] == "income" else STATUS_TEXT
+        with st.form(f"entry-fix-{target}", border=False):
+            description = st.text_input("Descrição", value=entry["description"])
+            left, right = st.columns(2)
+            due = left.date_input(
+                "Data", value=dt.date.fromisoformat(entry["due_date"]), format="DD/MM/YYYY"
+            )
+            expected = right.number_input(
+                "Valor previsto (R$)",
+                min_value=0.01,
+                value=float(entry["expected_amount"]),
+                step=1.0,
+            )
+            left, right = st.columns(2)
+            status = left.segmented_control(
+                "Status",
+                list(status_text),
+                format_func=status_text.__getitem__,
+                default=entry["status"],
+                required=True,
+            )
+            actual = right.number_input(
+                "Valor real (R$)",
+                min_value=0.0,
+                value=float(entry["actual_amount"]) if entry.get("actual_amount") else None,
+                step=1.0,
+                help="Voltar para Pendente desfaz o pagamento e apaga o valor real.",
+            )
+            person = st.text_input(
+                "Pessoa" + (" (quem vai pagar)" if receivable else ""),
+                value=entry.get("person") or "",
+            )
+            category: int | None = None
+            if not receivable:
+                options: list[int | None] = [None, *cats]
+                current = entry.get("category_id")
+                category = st.selectbox(
+                    "Categoria",
+                    options,
+                    index=options.index(current) if current in options else 0,
+                    format_func=lambda c: "Sem categoria" if c is None else cats[c],
+                )
+            notes = st.text_area("Observações", value=entry.get("notes") or "", height=68)
+            saved = st.form_submit_button("Salvar correção", type="primary", icon=":material/save:")
+        # fora do form e sem sair da função: a parte de excluir aparece sempre
+        if saved:
+            if not description.strip():
+                st.error("A descrição não pode ficar vazia.")
+            elif receivable and not person.strip():
+                st.error("Valores a receber precisam da pessoa que vai pagar.")
+            elif changes := formatting.entry_changes(
+                entry,
+                description=description,
+                due_date=due,
+                expected=expected,
+                actual=actual or None,
+                person=person,
+                category_id=category,
+                status=str(status),
+                notes=notes,
+            ):
+                call(client().patch, f"/planning/entries/{target}", changes)
+                keep_choice("entry-fix", target)
+                st.toast("Lançamento corrigido")
+                st.rerun()
+        st.divider()
+        whole = False
+        if entry.get("series_id") and int(entry.get("installment_total") or 1) > 1:
+            whole = (
+                st.segmented_control(
+                    "O que excluir",
+                    ["Só esta parcela", "Todas as parcelas desta compra"],
+                    default="Só esta parcela",
+                    required=True,
+                    key=f"entry-delete-scope-{target}",
+                )
+                == "Todas as parcelas desta compra"
+            )
+        sure = st.checkbox(
+            f"Quero excluir: {entry_label(entry)}" + (" e as outras parcelas" if whole else ""),
+            key=f"entry-delete-sure-{target}-{whole}",  # trocar o escopo pede confirmar de novo
+        )
+        if st.button("Excluir lançamento", icon=":material/delete:", disabled=not sure):
+            call(
+                client().delete,
+                f"/planning/entries/{target}",
+                **({"whole_series": "true"} if whole else {}),
+            )
+            st.toast("Parcelas excluídas" if whole else "Lançamento excluído")
             st.rerun()
 
 
