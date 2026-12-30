@@ -6,7 +6,7 @@ from typing import Any
 import httpx
 from streamlit.testing.v1 import AppTest
 
-from tests.conftest import APP, ROUTES, FakeApi
+from tests.conftest import APP, ROUTES, FakeApi, echarts
 from tests.test_app import open_page, run
 
 PERSON = {"id": 2, "email": "ana@example.com", "full_name": "Ana Souza"}
@@ -175,3 +175,73 @@ def test_demo_keeps_the_layout_only_in_the_visit(
     assert ("GET", "/users/me/dashboard") not in methods
     assert ("PUT", "/users/me/dashboard") not in methods
     assert app.session_state["dash_layout"]["cards"] == ["categories", "monthly", "top_expenses"]
+
+
+def test_default_layout_does_not_fetch_my_month(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    painel(fake_api, logged_in)
+    assert ("GET", "/planning/summary") not in [c[:2] for c in fake_api.calls]
+
+
+def test_numbers_from_my_month(fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]) -> None:
+    fake_api.routes[("GET", "/users/me/dashboard")] = {
+        "cards": [],
+        "metrics": ["month_income", "forecast", "receivable", "extra_income"],
+        "customized": True,
+    }
+    app = painel(fake_api, logged_in)
+    values = {m.label: m.value for m in app.metric}
+    assert values == {
+        "Renda do mês": "R$ 8.100",
+        "Sobra prevista": "R$ 5.333",
+        "A receber": "R$ 750",
+        "Receitas extras": "R$ 900",
+    }
+
+
+def test_new_cards(fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]) -> None:
+    fake_api.routes[("GET", "/users/me/dashboard")] = {
+        "cards": ["accounts", "extra_income", "balance", "bills"],
+        "metrics": ["net"],
+        "customized": True,
+    }
+    app = painel(fake_api, logged_in)
+    tables = [t.value for t in app.table]
+    accounts, extras = tables[0], tables[1]
+    assert list(accounts["Conta"]) == ["Conta Nubank"]
+    assert list(extras.columns) == ["Descrição", "Valor", "Situação"]
+    assert any("Total: **R$ 900,00**" in c.value for c in app.caption)
+    assert [alt for *_, alt in echarts(app)] == ["Saldo mês a mês, de nov/26 a dez/26"]
+    calls = [c[:2] for c in fake_api.calls]
+    assert ("GET", "/accounts") in calls
+    assert ("GET", "/planning/entries") in calls
+
+
+def test_new_items_can_be_chosen(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    saved: dict[str, Any] = {}
+
+    def put(**kwargs: Any) -> dict[str, Any]:
+        saved.update(kwargs["json"])
+        return {**kwargs["json"], "customized": True}
+
+    fake_api.routes[("PUT", "/users/me/dashboard")] = put
+    app = customize(painel(fake_api, logged_in))
+    pills = next(p for p in app.button_group if p.label.startswith("Números do topo"))
+    assert len(pills.options) == 8
+    pills.set_value(["net", "forecast"])
+    app.checkbox(key="dash-show-accounts").check()
+    app = run(button(app, "Salvar").click())
+    assert saved["metrics"] == ["net", "forecast"]
+    assert saved["cards"][-1] == "accounts"  # os novos começam no fim da lista
+
+
+def test_too_many_numbers(fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]) -> None:
+    fake_api.routes[("PUT", "/users/me/dashboard")] = lambda **_: {}
+    app = customize(painel(fake_api, logged_in))
+    pills = next(p for p in app.button_group if p.label.startswith("Números do topo"))
+    pills.set_value(list(pills.options)[:7])
+    app = run(button(app, "Salvar").click())
+    assert any("no máximo 6" in e.value for e in app.error)
