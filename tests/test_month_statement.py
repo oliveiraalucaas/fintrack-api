@@ -310,3 +310,68 @@ def test_accepting_is_all_or_nothing(
         client.get(f"/transactions/{boleto['id']}", headers=auth_headers).json()["planned_entry_id"]
         is None
     )
+
+
+# ---------- lançado já pago, de uma conta ----------
+
+
+def test_paid_entry_with_account_creates_the_linked_transaction(
+    client: TestClient, auth_headers: dict[str, str], account_id: int, category_ids: dict[str, int]
+) -> None:
+    created = create(
+        client,
+        auth_headers,
+        description="Notebook",
+        status="paid",
+        expected_amount="300",
+        installment_total=3,
+        category_id=category_ids["Compras"],
+        account_id=account_id,
+    )["entries"]
+
+    [tx] = client.get("/transactions", headers=auth_headers).json()["items"]
+    assert (tx["amount"], tx["date"], tx["description"]) == ("-300.00", "2026-12-10", "Notebook")
+    assert (tx["planned_entry_id"], tx["category_id"]) == (
+        created[0]["id"],
+        category_ids["Compras"],
+    )
+    assert tx["categorized_by"] == "manual"
+    data = summary(client, auth_headers, "2026-12")
+    assert (data["expenses_total"], data["statement_count"]) == ("300.00", 0)  # uma vez só
+
+
+def test_paid_income_with_account_is_a_positive_transaction(
+    client: TestClient, auth_headers: dict[str, str], account_id: int
+) -> None:
+    create(
+        client,
+        auth_headers,
+        kind="income",
+        description="Freela site",
+        status="paid",
+        actual_amount="750",
+        account_id=account_id,
+    )
+
+    [tx] = client.get("/transactions", headers=auth_headers).json()["items"]
+    assert tx["amount"] == "750.00"
+    assert summary(client, auth_headers, "2026-12")["total_income"] == "750.00"
+
+
+def test_account_only_for_paid_and_only_yours(
+    client: TestClient, auth_headers: dict[str, str], other_headers: dict[str, str], account_id: int
+) -> None:
+    body = {"kind": "expense", "due_date": "2026-12-10", "description": "X", "expected_amount": "5"}
+    pending = client.post(
+        "/planning/entries", json={**body, "account_id": account_id}, headers=auth_headers
+    )
+    theirs = client.post(
+        "/planning/entries",
+        json={**body, "status": "paid", "account_id": account_id},
+        headers=other_headers,
+    )
+
+    assert pending.status_code == 422
+    assert "só vale para o que já foi pago" in pending.text
+    assert theirs.status_code == 422
+    assert summary(client, other_headers, "2026-12")["expenses"] == []  # nada pela metade

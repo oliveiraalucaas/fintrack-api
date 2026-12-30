@@ -508,7 +508,7 @@ def test_custom_period_asks_for_the_dates(
 
 
 @pytest.mark.parametrize(
-    ("page", "default"), [("Painel", "transacao"), ("Transações", "transacao")]
+    ("page", "default"), [("Painel", "lancamento"), ("Transações", "lancamento")]
 )
 def test_add_button_is_on_every_page(
     fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest], page: str, default: str
@@ -518,45 +518,6 @@ def test_add_button_is_on_every_page(
     picker = next(g for g in app.button_group if g.label == "O que você quer registrar?")
     assert picker.value == default
     assert any(t.label == "Descrição" for t in app.text_input)
-
-
-def test_new_transaction_creates_the_category_on_the_way(
-    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
-) -> None:
-    fake_api.routes[("POST", "/categories")] = {"id": 9, "name": "Pets", "kind": "expense"}
-    fake_api.routes[("POST", "/transactions")] = {"id": 50}
-    app = open_add(run(logged_in(AppTest.from_file(APP))))
-
-    next(t for t in app.text_input if t.label == "Descrição").set_value("Ração")
-    next(n for n in app.number_input if n.label == "Valor (R$)").set_value(80.0)
-    next(t for t in app.text_input if t.key == "tx-new-category").set_value("Pets")
-    run(next(b for b in app.button if b.label == "Salvar").click())
-
-    category = next(c for c in fake_api.calls if c[:2] == ("POST", "/categories"))
-    assert category[2]["json"] == {"name": "Pets", "kind": "expense"}
-    created = next(c for c in fake_api.calls if c[:2] == ("POST", "/transactions"))
-    assert created[2]["json"]["category_id"] == 9
-    assert created[2]["json"]["amount"] == "-80.00"
-
-
-def test_first_transaction_creates_the_account(
-    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
-) -> None:
-    fake_api.routes[("GET", "/accounts")] = []
-    fake_api.routes[("POST", "/accounts")] = {"id": 3, "name": "Carteira", "type": "cash"}
-    fake_api.routes[("POST", "/transactions")] = {"id": 50}
-    app = open_add(run(logged_in(AppTest.from_file(APP))))
-
-    next(t for t in app.text_input if t.label == "Nome da conta").set_value("Carteira")
-    next(s for s in app.selectbox if s.label == "Tipo da conta").set_value("cash")
-    next(t for t in app.text_input if t.label == "Descrição").set_value("Feira")
-    next(n for n in app.number_input if n.label == "Valor (R$)").set_value(42.0)
-    run(next(b for b in app.button if b.label == "Salvar").click())
-
-    account = next(c for c in fake_api.calls if c[:2] == ("POST", "/accounts"))
-    assert account[2]["json"] == {"name": "Carteira", "type": "cash"}
-    created = next(c for c in fake_api.calls if c[:2] == ("POST", "/transactions"))
-    assert created[2]["json"]["account_id"] == 3
 
 
 def test_budget_can_create_its_category(

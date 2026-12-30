@@ -28,7 +28,7 @@ def get_owned(db: Session, workspace_id: int, transaction_id: int) -> Transactio
     return transaction
 
 
-def _ensure_account(db: Session, workspace_id: int, account_id: int) -> None:
+def ensure_account(db: Session, workspace_id: int, account_id: int) -> None:
     exists = db.scalar(
         select(Account.id).where(Account.id == account_id, Account.workspace_id == workspace_id)
     )
@@ -88,7 +88,7 @@ def list_transactions(
 def create_transaction(
     db: Session, workspace_id: int, author_id: int, data: TransactionCreate
 ) -> Transaction:
-    _ensure_account(db, workspace_id, data.account_id)
+    ensure_account(db, workspace_id, data.account_id)
     _ensure_category(db, workspace_id, data.category_id)
     transaction = Transaction(
         workspace_id=workspace_id, created_by_id=author_id, **data.model_dump()
@@ -135,7 +135,7 @@ def update_transaction(
     changes = data.model_dump(exclude_unset=True)
     entry_id = changes.pop("planned_entry_id", ...)
     if "account_id" in changes:
-        _ensure_account(db, workspace_id, changes["account_id"])
+        ensure_account(db, workspace_id, changes["account_id"])
     if "category_id" in changes:
         _ensure_category(db, workspace_id, changes["category_id"])
     for field, value in changes.items():

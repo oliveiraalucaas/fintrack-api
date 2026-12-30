@@ -542,22 +542,19 @@ def account_form(key: str = "account-new") -> None:
 # ------------------------------------------------------------------ adicionar (todas as páginas)
 
 ADD_CHOICES = {
-    "transacao": "Gasto ou receita",
-    "conta": "Conta do mês",
+    "lancamento": "Despesa ou receita",
     "receber": "A receber",
 }
 ADD_HELP = {
-    "transacao": "Algo que já aconteceu e não veio no extrato (dinheiro, Pix de outra conta...). "
-    "Entra em Transações e no Painel.",
-    "conta": "Uma conta ou entrada prevista para o mês, com parcelas se tiver. Entra no "
-    "Planejamento, onde você marca quando pagar.",
+    "lancamento": "Um gasto ou uma receita do mês, já pago ou ainda por pagar. Entra no "
+    "Planejamento e, se já foi pago de uma conta, também no Painel.",
     "receber": "Um valor que outra pessoa vai devolver para você. Entra no Planejamento, "
     "em A receber.",
 }
 
 
 @st.dialog("Adicionar", width="medium")
-def add_dialog(default: str) -> None:
+def add_dialog(default: str, kind: str = "expense") -> None:
     choice = st.segmented_control(
         "O que você quer registrar?",
         list(ADD_CHOICES),
@@ -567,15 +564,18 @@ def add_dialog(default: str) -> None:
         key=f"add-choice-{default}",
     )
     st.caption(ADD_HELP[choice])
-    {"transacao": new_transaction_form, "conta": entry_form, "receber": receivable_form}[choice]()
+    if choice == "receber":
+        receivable_form()
+    else:
+        entry_form(kind)
 
 
-def add_button(where: Any, default: str = "transacao") -> None:
+def add_button(where: Any, default: str = "lancamento", kind: str = "expense") -> None:
     """O mesmo "Adicionar" no topo de cada página; muda só a opção que vem marcada."""
     if can_edit() and where.button(
         "Adicionar", icon=":material/add:", type="primary", key="add-open"
     ):
-        add_dialog(default)
+        add_dialog(default, kind)
 
 
 # (título, o que fazer, página de destino, estado que a página lê ao abrir)
@@ -1420,69 +1420,6 @@ def category_table(shown: pd.DataFrame, ids: list[Any], names: dict[int, str], p
         st.rerun()
 
 
-def new_transaction_form() -> None:
-    """Lançamento à mão, para o que não veio no extrato (dinheiro, Pix de outra conta...)."""
-    account_list = accounts()
-    by_id = {a["id"]: a["name"] for a in account_list}
-    names = categories()
-    with st.form("tx-new", border=False):
-        if by_id:
-            account: int | None = st.selectbox("Conta", list(by_id), format_func=by_id.__getitem__)
-        else:  # primeira transação: a conta nasce junto
-            st.caption("Você ainda não tem conta. Diga de onde saiu o dinheiro:")
-            left, right = st.columns(2)
-            account = None
-            account_name = left.text_input("Nome da conta", placeholder="Ex.: Carteira")
-            account_type = right.selectbox(
-                "Tipo da conta", list(ACCOUNT_TYPE), format_func=ACCOUNT_TYPE.__getitem__
-            )
-        kind = st.segmented_control(
-            "Tipo", ["Despesa", "Receita"], default="Despesa", required=True
-        )
-        description = st.text_input("Descrição")
-        amount = st.number_input("Valor (R$)", min_value=0.01, value=None, step=1.0)
-        day = st.date_input("Data", value=default_day(), format="DD/MM/YYYY")
-        left, right = st.columns(2)
-        category = left.selectbox(
-            "Categoria",
-            [None, *names],
-            format_func=lambda c: "Escolher pelas regras" if c is None else names[c],
-        )
-        new_category = right.text_input(
-            "Ou crie uma categoria", placeholder="Ex.: Pets", key="tx-new-category"
-        )
-        if st.form_submit_button("Salvar", type="primary", width="stretch"):
-            if not description.strip() or not amount:
-                st.error("Preencha a descrição e o valor.")
-                return
-            if account is None:
-                if not account_name.strip():
-                    st.error("Dê um nome para a conta.")
-                    return
-                created = call(
-                    client().post, "/accounts", {"name": account_name.strip(), "type": account_type}
-                )
-                account = int(created["id"])
-            if new_category.strip():
-                category = create_category(
-                    new_category, "income" if kind == "Receita" else "expense"
-                )
-            signed = amount if kind == "Receita" else -amount
-            call(
-                client().post,
-                "/transactions",
-                {
-                    "account_id": account,
-                    "date": day.isoformat(),
-                    "description": description.strip(),
-                    "amount": money(signed),
-                    "category_id": category,
-                },
-            )
-            st.toast("Transação lançada")
-            st.rerun()
-
-
 def import_section() -> None:
     st.caption(
         "CSV da conta ou da fatura do Nubank, OFX ou CSV com colunas de data, descrição e valor. "
@@ -1888,7 +1825,7 @@ def entries_frame(entries: list[dict[str, Any]], receivable: bool = False) -> pd
 def planning_page() -> None:
     head = st.container(horizontal=True, vertical_alignment="bottom")
     head.header("Planejamento")
-    add_button(head, "conta")  # quem só lê não tem onde lançar
+    add_button(head)  # quem só lê não tem onde lançar
     st.caption(
         "Contas do mês, parcelas e valores a receber de outras pessoas, com valor previsto "
         "e valor real."
@@ -2452,42 +2389,112 @@ def salary_section(month: str) -> None:
                 st.rerun()
 
 
-def entry_form() -> None:
-    with st.form("plan-new-entry", clear_on_submit=True):
-        c1, c2, c3 = st.columns(3)
-        kind = c1.selectbox(
+KIND_TEXT = {"expense": "Despesa", "income": "Receita"}
+PAID_TEXT = {
+    "expense": {"paid": "Pago", "pending": "A pagar"},
+    "income": {"paid": "Recebido", "pending": "A receber"},
+}
+
+
+def entry_form(kind_default: str = "expense") -> None:
+    """Despesa ou receita do mês, num formulário só: paga ou pendente, parcelada ou não.
+
+    O que já foi pago de uma conta também vira transação (ligada ao lançamento), para
+    aparecer no Painel sem contar duas vezes no mês."""
+    kind = str(
+        st.segmented_control(
             "Tipo",
-            ["expense", "income"],
-            format_func={"expense": "Despesa", "income": "Entrada"}.get,
+            list(KIND_TEXT),
+            format_func=KIND_TEXT.__getitem__,
+            default=kind_default,
+            required=True,
+            key=f"add-kind-{kind_default}",
         )
-        status = c2.selectbox("Status", ["pending", "paid"], format_func=STATUS_TEXT.get)
-        due = c3.date_input("Data", value=default_day(), format="DD/MM/YYYY")
-        description = st.text_input("Descrição", placeholder="Ex: Aluguel, Academia...")
-        person = st.text_input("Pessoa (opcional)", placeholder="Ex: Eu, Ana...")
-        c1, c2, c3, c4 = st.columns(4)
-        current = c1.number_input("Parcela atual", min_value=1, max_value=120, value=1)
-        total = c2.number_input("Total de parcelas", min_value=1, max_value=120, value=1)
-        expected = c3.number_input("Valor previsto", min_value=0.0, value=None, format="%.2f")
-        actual = c4.number_input("Valor real", min_value=0.0, value=None, format="%.2f")
-        if st.form_submit_button("Salvar", type="primary"):
-            created = call(
-                client().post,
-                "/planning/entries",
-                {
-                    "kind": kind,
-                    "status": status,
-                    "due_date": due.isoformat(),
-                    "description": description,
-                    "person": person or None,
-                    "installment_current": int(current),
-                    "installment_total": int(total),
-                    "expected_amount": money(expected) if expected else None,
-                    "actual_amount": money(actual) if actual else None,
-                },
+    )
+    left, right = st.columns(2, vertical_alignment="bottom")
+    status = str(
+        left.segmented_control(
+            "Situação",
+            ["paid", "pending"],
+            format_func=PAID_TEXT[kind].__getitem__,
+            default="paid",
+            required=True,
+            key=f"add-status-{kind_default}",
+        )
+    )
+    split = kind == "expense" and right.toggle("É parcelado?", key=f"add-split-{kind_default}")
+    paid = status == "paid"
+    names = {c["id"]: c["name"] for c in call(client().get, "/categories") if c["kind"] == kind}
+    by_id = {a["id"]: a["name"] for a in accounts()} if paid else {}
+    with st.form(f"add-entry-{kind}", clear_on_submit=True, border=False):
+        description = st.text_input(
+            "Descrição",
+            placeholder="Ex.: Mercado, Aluguel..." if kind == "expense" else "Ex.: Freela de site",
+        )
+        left, right = st.columns(2)
+        amount = left.number_input(
+            "Valor de cada parcela (R$)" if split else "Valor (R$)",
+            min_value=0.01,
+            value=None,
+            step=1.0,
+            format="%.2f",
+        )
+        day = right.date_input(
+            "Data" if paid else "Vencimento", value=default_day(), format="DD/MM/YYYY"
+        )
+        current = total = 1
+        if split:
+            left, right = st.columns(2)
+            current = int(left.number_input("Parcela atual", min_value=1, max_value=120, value=1))
+            total = int(
+                right.number_input("Total de parcelas", min_value=2, max_value=120, value=2)
             )
-            count = len(created["entries"])
-            st.toast("Salvo!" if count == 1 else f"Salvo: {count} parcelas criadas")
-            st.rerun()
+        left, right = st.columns(2)
+        category = left.selectbox(
+            "Categoria",
+            [None, *names],
+            format_func=lambda c: "Sem categoria" if c is None else names[c],
+        )
+        new_category = right.text_input(
+            "Ou crie uma categoria", placeholder="Ex.: Pets", key=f"add-new-category-{kind}"
+        )
+        account = None
+        if by_id:
+            account = st.selectbox(
+                "De qual conta saiu" if kind == "expense" else "Em qual conta entrou",
+                [*by_id, None],
+                format_func=lambda a: "Não informar" if a is None else by_id[a],
+                help="Com a conta, entra também nas Transações e no Painel.",
+            )
+        if not st.form_submit_button("Salvar", type="primary", width="stretch"):
+            return
+        if not description.strip() or not amount:
+            st.error("Preencha a descrição e o valor.")
+            return
+        if current > total:
+            st.error("A parcela atual não pode passar do total de parcelas.")
+            return
+        if new_category.strip():
+            category = create_category(new_category, kind)
+        created = call(
+            client().post,
+            "/planning/entries",
+            {
+                "kind": kind,
+                "status": status,
+                "due_date": day.isoformat(),
+                "description": description.strip(),
+                "category_id": category,
+                "installment_current": current,
+                "installment_total": total,
+                "expected_amount": money(amount),
+                "actual_amount": money(amount) if paid else None,
+                "account_id": account,
+            },
+        )
+        count = len(created["entries"])
+        st.toast(f"{KIND_TEXT[kind]} salva" if count == 1 else f"Salvo: {count} parcelas criadas")
+        st.rerun()
 
 
 def receivable_form() -> None:

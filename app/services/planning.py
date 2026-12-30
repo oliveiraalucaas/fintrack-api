@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.core.numbers import percentage
 from app.models.category import Category
-from app.models.enums import CategoryKind, PlannedKind, PlannedStatus
+from app.models.enums import CategorizedBy, CategoryKind, PlannedKind, PlannedStatus
 from app.models.planned_entry import PlannedEntry
 from app.models.salary import SalarySetting
 from app.models.transaction import Transaction
@@ -33,8 +33,9 @@ from app.schemas.planning import (
     SalaryStatus,
     SalaryUpdate,
 )
-from app.services import categories
+from app.services import categories, transactions
 from app.services.budgets import month_bounds
+from app.services.categorization import Categorizer, apply_rules
 from app.services.errors import InvalidReferenceError, NotFoundError
 
 ZERO = Decimal("0.00")
@@ -85,9 +86,13 @@ def create_series(
     - Todas recebem o valor previsto (ou o real, se o previsto não veio).
     - Valor real e status informados valem só para a parcela atual; as futuras nascem
       pendentes e sem valor real.
+    - Com `account_id` (só para o que já foi pago), a parcela atual ganha a transação
+      dela nessa conta, já ligada.
     """
     if data.category_id is not None:
         _check_category(db, workspace_id, data.category_id, data.kind)
+    if data.account_id is not None:
+        transactions.ensure_account(db, workspace_id, data.account_id)
     expected = data.expected_amount or data.actual_amount
     if expected is None:  # o schema já recusa; fica aqui para o mypy
         raise InvalidReferenceError("informe o valor previsto ou o valor real")
@@ -117,10 +122,37 @@ def create_series(
             )
         )
     db.add_all(entries)
+    if data.account_id is not None:
+        db.flush()  # a transação aponta para o id da parcela atual
+        _pay_from_account(db, workspace_id, author_id, entries[0], data.account_id)
     db.commit()
     for entry in entries:
         db.refresh(entry)
     return entries
+
+
+def _pay_from_account(
+    db: Session, workspace_id: int, author_id: int, entry: PlannedEntry, account_id: int
+) -> None:
+    """A transação de um lançamento pago na hora, já ligada a ele (mesma data, valor e
+    categoria; gasto negativo, receita positiva). A conta já foi conferida."""
+    amount = effective_amount(entry)
+    transaction = Transaction(
+        workspace_id=workspace_id,
+        created_by_id=author_id,
+        account_id=account_id,
+        category_id=entry.category_id,
+        date=entry.due_date,
+        description=entry.description,
+        amount=-amount if entry.kind == PlannedKind.EXPENSE else amount,
+        notes=entry.notes,
+        planned_entry_id=entry.id,
+    )
+    if entry.category_id is not None:
+        transaction.categorized_by = CategorizedBy.MANUAL
+    else:
+        apply_rules(transaction, Categorizer.for_workspace(db, workspace_id))
+    db.add(transaction)
 
 
 def update_entry(db: Session, entry: PlannedEntry, data: PlannedEntryUpdate) -> PlannedEntry:

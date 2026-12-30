@@ -44,9 +44,19 @@ class PlannedEntryCreate(BaseModel):
         default=None, description="Data prometida pela pessoa (a receber)"
     )
     notes: str | None = Field(default=None, max_length=2000)
+    account_id: int | None = Field(
+        default=None,
+        description=(
+            "Conta de onde o dinheiro saiu (ou em que entrou). Com status `paid`, a parcela "
+            "atual ganha uma transação nessa conta, já ligada a ela: aparece no Painel e "
+            "conta uma vez só no mês"
+        ),
+    )
 
     @model_validator(mode="after")
     def _check(self) -> Self:
+        if self.account_id is not None and self.status != PlannedStatus.PAID:
+            raise ValueError("a conta só vale para o que já foi pago")
         if self.installment_current > self.installment_total:
             raise ValueError("a parcela atual não pode ser maior que o total de parcelas")
         if self.expected_amount is None and self.actual_amount is None:
