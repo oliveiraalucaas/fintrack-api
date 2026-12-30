@@ -820,15 +820,9 @@ def today_page() -> None:
     api = client()
     month = today.strftime("%Y-%m")
     plan = call(api.get, "/planning/summary", month=month)
-    entries = list(plan["expenses"])
-    if (today + dt.timedelta(days=7)).month != today.month:  # a semana passa do fim do mês
-        upcoming = (today.replace(day=28) + dt.timedelta(days=4)).strftime("%Y-%m")
-        entries += call(api.get, "/planning/summary", month=upcoming)["expenses"]
-    entries = list({e["id"]: e for e in entries}.values())  # cada conta uma vez só
-
     left, right = st.columns(2, gap="medium")
     with left:
-        bills_card(bills_due(entries, today), today)
+        bills_card(bills_due(week_entries(plan, today), today), today)
     with right:
         uncategorized_card(today)
     left, right = st.columns(2, gap="medium")
@@ -836,6 +830,15 @@ def today_page() -> None:
         budgets_card(month)
     with right:
         month_card(plan)
+
+
+def week_entries(plan: dict[str, Any], today: dt.date) -> list[dict[str, Any]]:
+    """As contas do mês atual (`plan`) e, se a semana passa do fim do mês, as do seguinte."""
+    entries = list(plan["expenses"])
+    if (today + dt.timedelta(days=7)).month != today.month:
+        upcoming = (today.replace(day=28) + dt.timedelta(days=4)).strftime("%Y-%m")
+        entries += call(client().get, "/planning/summary", month=upcoming)["expenses"]
+    return list({e["id"]: e for e in entries}.values())  # cada conta uma vez só
 
 
 def bills_card(due: list[dict[str, Any]], today: dt.date) -> None:
@@ -953,14 +956,27 @@ DASH_CARDS = {
     "monthly": "Receitas e despesas",
     "budgets": "Metas do mês",
     "top_expenses": "Maiores despesas",
+    "bills": "Contas a pagar",
+    "accounts": "Saldo por conta",
+    "extra_income": "Receitas extras do mês",
+    "balance": "Evolução do saldo",
 }
 DASH_METRICS = {
     "income": "Receitas",
     "expenses": "Despesas",
     "net": "Saldo",
     "savings_rate": "Taxa de poupança",
+    "month_income": "Renda do mês",
+    "forecast": "Sobra prevista",
+    "receivable": "A receber",
+    "extra_income": "Receitas extras",
 }
-DASH_DEFAULT = {"cards": list(DASH_CARDS), "metrics": list(DASH_METRICS)}
+# os números e quadros que vêm do Meu mês (o mês todo, com o planejado), não só do Extrato
+FROM_PLAN = {"month_income", "forecast", "receivable", "extra_income", "balance"}
+DASH_DEFAULT = {
+    "cards": ["categories", "monthly", "budgets", "top_expenses"],
+    "metrics": ["income", "expenses", "net", "savings_rate"],
+}
 DASH_MAX_METRICS = 6
 
 
@@ -1013,7 +1029,7 @@ def move_card(index: int, step: int) -> None:
 def customize_button() -> None:
     if st.button("Personalizar", icon=":material/dashboard_customize:", key="dash-customize"):
         layout = dashboard_layout()
-        hidden = [c for c in DASH_CARDS if c not in layout["cards"]]
+        hidden = [c for c in DASH_CARDS if c not in layout["cards"]]  # no fim da lista
         st.session_state["dash-order"] = layout["cards"] + hidden
         for card in DASH_CARDS:
             st.session_state[f"dash-show-{card}"] = card in layout["cards"]
@@ -1023,7 +1039,10 @@ def customize_button() -> None:
 
 @st.dialog("Personalizar o Painel", width="medium")
 def customize_dialog() -> None:
-    st.caption("A escolha fica na sua conta: vale no computador e no celular.")
+    st.caption(
+        "A escolha fica na sua conta: vale no computador e no celular. Renda do mês, Sobra "
+        "prevista, A receber e Receitas extras vêm do Meu mês, com o que foi planejado."
+    )
     chosen = st.pills(
         f"Números do topo (até {DASH_MAX_METRICS})",
         list(DASH_METRICS),
@@ -1070,6 +1089,65 @@ def customize_dialog() -> None:
     restore = reset.button("Restaurar padrão", icon=":material/restart_alt:", width="stretch")
     if restore and save_dashboard_layout(None):
         st.rerun()
+
+
+def dashboard_bills_card(api: Any) -> None:
+    """As contas atrasadas e as dos próximos 7 dias, como na tela Hoje (sempre a partir de
+    hoje, não do mês escolhido)."""
+    today = dt.date.today()
+    plan = call(api.get, "/planning/summary", month=today.strftime("%Y-%m"))
+    bills_card(bills_due(week_entries(plan, today), today), today)
+
+
+def accounts_card(api: Any) -> None:
+    with st.card("Saldo por conta", icon=":material/account_balance:"):
+        accounts = call(api.get, "/accounts")
+        if not accounts:
+            st.caption("Nenhuma conta cadastrada.")
+            return
+        total = sum(float(a["balance"]) for a in accounts)
+        st.table(
+            pd.DataFrame(
+                {
+                    "Conta": [a["name"] for a in accounts],
+                    "Saldo": [brl(a["balance"]).replace(" ", NBSP) for a in accounts],
+                }
+            ),
+            border="horizontal",
+            hide_index=True,
+            alt=f"Saldo de cada conta; somadas, {brl(total)}",
+        )
+        st.caption(f"Total: **{brl(total)}** · soma de todas as transações de cada conta")
+
+
+def extra_income_card(api: Any, month: str, plan: dict[str, Any]) -> None:
+    with st.card("Receitas extras do mês", icon=":material/savings:"):
+        entries = call(api.get, "/planning/entries", month=month)
+        incomes = [e for e in entries if e["kind"] == "income"]
+        if not incomes:
+            st.caption("Nenhuma receita extra neste mês. Lance em Adicionar, como receita.")
+            return
+        st.table(
+            pd.DataFrame(
+                {
+                    "Descrição": [e["description"] for e in incomes],
+                    "Valor": [
+                        brl(e["actual_amount"] or e["expected_amount"]).replace(" ", NBSP)
+                        for e in incomes
+                    ],
+                    "Situação": [RECEIVED_TEXT.get(e["status"], e["status"]) for e in incomes],
+                }
+            ),
+            border="horizontal",
+            hide_index=True,
+            alt=f"Receitas extras do mês; somadas, {brl(plan['extra_income'])}",
+        )
+        st.caption(f"Total: **{brl(plan['extra_income'])}** · contam só neste mês")
+
+
+def dashboard_balance_card(plan: dict[str, Any], month: str) -> None:
+    with st.card("Evolução do saldo", icon=":material/show_chart:"):
+        balance_section(plan, month)
 
 
 def categories_card(api: Any, params: dict[str, Any]) -> None:
@@ -1267,10 +1345,27 @@ def dashboard() -> None:
         "Taxa de poupança": {"delta": rate_delta, "delta_description": compared},
     }
     layout = dashboard_layout()
+    month = selected_month()
+    plan: dict[str, Any] = {}
+    if FROM_PLAN & {*layout["metrics"], *layout["cards"]}:  # só busca o Meu mês se precisar
+        plan = call(api.get, "/planning/summary", month=month)
+        metric_values |= {
+            "month_income": (brl_whole(plan["total_income"]), income_note(plan)),
+            "forecast": (
+                brl_whole(plan["forecast_surplus"]),
+                "Renda + a receber - todas as contas previstas do mês",
+            ),
+            "receivable": (brl_whole(plan["receivables_total"]), "A receber, ainda pendente"),
+            "extra_income": (
+                brl_whole(plan["extra_income"]),
+                "Freelas e outras receitas que contam só neste mês",
+            ),
+        }
     metric_grid(
         "dash",
         [(DASH_METRICS[m], *metric_values[m]) for m in layout["metrics"] if m in metric_values],
-        per_row=min(4, len(layout["metrics"])) or 1,
+        # 5 ou 6 números ficam em duas linhas de 3, em vez de 4 + 1 ou 4 + 2
+        per_row=len(layout["metrics"]) if len(layout["metrics"]) <= 4 else 3,
         extras=extras,
     )
     builders: dict[str, Callable[[], None]] = {
@@ -1278,6 +1373,10 @@ def dashboard() -> None:
         "monthly": lambda: monthly_card(moved),
         "budgets": lambda: dashboard_budgets_card(api, start),
         "top_expenses": lambda: top_expenses_card(api, params),
+        "bills": lambda: dashboard_bills_card(api),
+        "accounts": lambda: accounts_card(api),
+        "extra_income": lambda: extra_income_card(api, month, plan),
+        "balance": lambda: dashboard_balance_card(plan, month),
     }
     shown = [builders[c] for c in layout["cards"] if c in builders]
     if not shown:
