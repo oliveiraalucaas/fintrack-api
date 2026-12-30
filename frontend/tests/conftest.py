@@ -18,6 +18,11 @@ APP = str(FRONTEND / "app.py")
 ROUTES: dict[tuple[str, str], Any] = {
     ("POST", "/auth/login"): {"access_token": "token-falso", "token_type": "bearer"},
     ("GET", "/users/me"): {"id": 1, "email": "demo@fintrack.dev", "full_name": "Usuária Demo"},
+    ("GET", "/users/me/dashboard"): {
+        "cards": ["categories", "monthly", "budgets", "top_expenses"],
+        "metrics": ["income", "expenses", "net", "savings_rate"],
+        "customized": False,
+    },
     ("GET", "/users/me/notifications"): {
         "email": "ana@example.com",
         "email_enabled": False,
