@@ -187,7 +187,7 @@ def test_no_accounts_still_saves_without_one(
 def test_planning_page_opens_on_expense(
     fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
 ) -> None:
-    app = open_add(open_page(run(logged_in(AppTest.from_file(APP))), "Planejamento"))
+    app = open_add(open_page(run(logged_in(AppTest.from_file(APP))), "Meu mês"))
 
     assert group(app, "O que você quer registrar?").value == "lancamento"
     assert group(app, "Tipo").value == "expense"

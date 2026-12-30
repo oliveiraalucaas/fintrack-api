@@ -14,7 +14,7 @@ ENTRY = {"id": 99, "status": "paid", "description": "x", "expected_amount": "1.0
 
 def open_planning(fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]) -> AppTest:
     app = run(logged_in(AppTest.from_file(APP)))
-    return open_page(app, "Planejamento")
+    return open_page(app, "Meu mês")
 
 
 def calls(fake_api: FakeApi, method: str, prefix: str) -> list[tuple[str, str, dict[str, Any]]]:
@@ -210,7 +210,7 @@ def test_reader_gets_no_add_button(
 ) -> None:
     fake_api.routes[("GET", "/workspaces")] = [{**CASA, "role": "viewer", "is_default": True}]
 
-    app = open_page(run(as_member(logged_in(AppTest.from_file(APP)))), "Planejamento")
+    app = open_page(run(as_member(logged_in(AppTest.from_file(APP)))), "Meu mês")
 
     assert add_button(app) == []
 
