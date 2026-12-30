@@ -28,14 +28,17 @@ def test_planning_shows_spreadsheet_cards(
 
     metrics = {m.label: m.value for m in app.metric}
     assert metrics == {
-        "Entradas do mês": "R$ 8.100",
-        "Renda total": "R$ 8.850",
+        "Renda do mês": "R$ 8.100",
         "Despesas do mês": "R$ 3.500",
         "Saldo atual": "R$ 4.600",
-        "Previsão de sobra": "R$ 5.333",
+        "Receitas extras": "R$ 900",
         "A receber": "R$ 750",
+        "Previsão de sobra": "R$ 5.333",
     }
-    assert any("39,7% da renda total comprometida" in c.value for c in app.caption)
+    help_text = {m.label: m.proto.help for m in app.metric}
+    assert help_text["Renda do mês"] == "Salário fixo R$ 7.200,00 + extras R$ 900,00"
+    assert help_text["Despesas do mês"] == ""  # sem extrato avulso, nada a explicar
+    assert any("39,7% da renda (com o a receber) comprometida" in c.value for c in app.caption)
     expenses = app.dataframe[0].value
     # o que importa primeiro, para caber na tela do celular
     assert list(expenses.columns)[:3] == ["Descrição", "Valor", "Status"]
@@ -221,3 +224,28 @@ def test_expense_status_is_edited_in_the_table(
     columns = json.loads(editor.proto.columns)
     assert columns["Status"]["type_config"]["type"] == "multiselect"
     assert not [b for b in app.button if b.label.startswith("Salvar") and "status" in b.label]
+
+
+def test_statement_shows_up_in_the_month(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    summary = dict(fake_api.routes[("GET", "/planning/summary")])
+    summary.update(statement_income="32.97", statement_expenses="1250.40", statement_count=18)
+    fake_api.routes[("GET", "/planning/summary")] = summary
+    app = open_planning(fake_api, logged_in)
+
+    help_text = {m.label: m.proto.help for m in app.metric}
+    assert help_text["Renda do mês"].endswith("+ extrato R$ 32,97")
+    assert help_text["Despesas do mês"] == "Inclui R$ 1.250,40 do extrato (18 transações avulsas)"
+
+
+def test_extra_income_tab_adds_a_receita(
+    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
+) -> None:
+    app = open_planning(fake_api, logged_in)
+
+    assert "Receitas extras (1)" in [t.label for t in app.tabs]
+    assert any("Total: **R$ 900,00**" in c.value for c in app.caption)
+    app = run(next(b for b in app.button if b.label == "Nova receita extra").click())
+    kind = next(g for g in app.button_group if g.label == "Tipo")
+    assert kind.value == "income"  # já abre em Receita

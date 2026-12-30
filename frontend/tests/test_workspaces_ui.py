@@ -274,7 +274,7 @@ def test_shared_planning_shows_author_and_each_salary(
 
     expenses = app.dataframe[0].value
     assert list(expenses["Lançado por"]) == ["Usuária Demo", "Bruno Costa"]
-    income = next(m for m in app.metric if m.label == "Entradas do mês")
+    income = next(m for m in app.metric if m.label == "Renda do mês")
     assert "Usuária Demo R$ 5.000,00 + Bruno Costa R$ 2.200,00" in income.proto.help
 
 

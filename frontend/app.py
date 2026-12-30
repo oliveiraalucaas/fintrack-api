@@ -570,10 +570,17 @@ def add_dialog(default: str, kind: str = "expense") -> None:
         entry_form(kind)
 
 
-def add_button(where: Any, default: str = "lancamento", kind: str = "expense") -> None:
+def add_button(
+    where: Any,
+    default: str = "lancamento",
+    kind: str = "expense",
+    key: str = "add-open",
+    label: str = "Adicionar",
+) -> None:
     """O mesmo "Adicionar" no topo de cada página; muda só a opção que vem marcada."""
+    primary = key == "add-open"
     if can_edit() and where.button(
-        "Adicionar", icon=":material/add:", type="primary", key="add-open"
+        label, icon=":material/add:", type="primary" if primary else "secondary", key=key
     ):
         add_dialog(default, kind)
 
@@ -1786,9 +1793,26 @@ def entry_label(entry: dict[str, Any]) -> str:
 def salary_note(data: dict[str, Any]) -> str:
     members = data.get("salary_by_member") or []
     if len(members) > 1:
-        parts = " + ".join(f"{m['full_name']} {brl(m['amount'])}" for m in members)
-        return f"Inclui os salários fixos: {parts}"
-    return f"Inclui o salário fixo de {brl(data['salary'])}"
+        return " + ".join(f"{m['full_name']} {brl(m['amount'])}" for m in members)
+    return f"salário fixo {brl(data['salary'])}"
+
+
+def income_note(data: dict[str, Any]) -> str:
+    """De onde vem a renda do mês: salário fixo, receitas extras e o extrato avulso."""
+    parts = [salary_note(data)]
+    if float(data.get("extra_income", 0)):
+        parts.append(f"extras {brl(data['extra_income'])}")
+    if float(data.get("statement_income", 0)):
+        parts.append(f"extrato {brl(data['statement_income'])}")
+    text = " + ".join(parts)
+    return text[0].upper() + text[1:]
+
+
+def expenses_note(data: dict[str, Any]) -> str | None:
+    if not float(data.get("statement_expenses", 0)):
+        return None
+    count = int(data.get("statement_count", 0))
+    return f"Inclui {brl(data['statement_expenses'])} do extrato ({count} transações avulsas)"
 
 
 def entries_frame(entries: list[dict[str, Any]], receivable: bool = False) -> pd.DataFrame:
@@ -1841,29 +1865,29 @@ def planning_page() -> None:
     metric_grid(
         "plan",
         [
-            ("Entradas do mês", brl_whole(data["total_income"]), salary_note(data)),
+            ("Renda do mês", brl_whole(data["total_income"]), income_note(data)),
+            ("Despesas do mês", brl_whole(data["expenses_total"]), expenses_note(data)),
+            ("Saldo atual", brl_whole(data["current_balance"]), "Renda - despesas"),
             (
-                "Renda total",
-                brl_whole(data["total_with_receivables"]),
-                "Entradas + a receber de terceiros",
-            ),
-            ("Despesas do mês", brl_whole(data["expenses_total"]), None),
-            ("Saldo atual", brl_whole(data["current_balance"]), "Entradas - despesas"),
-            (
-                "Previsão de sobra",
-                brl_whole(data["forecast_surplus"]),
-                "Renda total menos todas as contas previstas",
+                "Receitas extras",
+                brl_whole(data.get("extra_income", 0)),
+                "Freelas e extras: contam só neste mês",
             ),
             (
                 "A receber",
                 brl_whole(data["receivables_total"]),
                 "Valores que outras pessoas devem a você",
             ),
+            (
+                "Previsão de sobra",
+                brl_whole(data["forecast_surplus"]),
+                "Renda + a receber - todas as contas previstas",
+            ),
         ],
         per_row=3,
     )
     st.caption(
-        f"{percent(data['committed_percentage'])} da renda total comprometida · "
+        f"{percent(data['committed_percentage'])} da renda (com o a receber) comprometida · "
         f"{brl(data['expenses_pending'])} em contas ainda pendentes"
     )
 
@@ -1875,7 +1899,7 @@ def planning_page() -> None:
     expenses_tab, incomes_tab, receivables_tab, balance_tab = st.tabs(
         [
             f"Despesas ({len(data['expenses'])})",
-            f"Entradas ({len(incomes)})",
+            f"Receitas extras ({len(incomes)})",
             f"A receber ({len(data['receivables'])})",
             "Evolução do saldo",
         ]
@@ -1883,7 +1907,7 @@ def planning_page() -> None:
     with expenses_tab:
         expenses_section(data)
     with incomes_tab:
-        incomes_section(incomes)
+        incomes_section(incomes, data)
     with receivables_tab:
         receivables_section(data)
     with balance_tab:
@@ -1960,15 +1984,23 @@ def expenses_section(data: dict[str, Any]) -> None:
             st.rerun()
 
 
-def incomes_section(incomes: list[dict[str, Any]]) -> None:
-    """Entradas lançadas no planejamento (o salário fixo fica à parte, no topo)."""
+def incomes_section(incomes: list[dict[str, Any]], data: dict[str, Any]) -> None:
+    """Receitas extras do mês (freelas, bicos, vendas): somam só no mês em que entram.
+
+    O salário fixo fica à parte, no topo da página, e vale para os meses seguintes."""
+    head = st.container(horizontal=True, vertical_alignment="center")
+    head.caption(
+        f"Total: **{brl(data.get('extra_income', 0))}**. Diferente do salário fixo, cada "
+        "receita extra conta só no mês em que entra."
+    )
+    add_button(head, kind="income", key="add-open-extra", label="Nova receita extra")
     if not incomes:
-        st.info("Nenhuma entrada lançada neste mês além do salário fixo.")
+        st.info("Nenhuma receita extra neste mês.")
         return
-    table(entries_frame(incomes), alt="Entradas do mês, com valor, status e data")
+    table(entries_frame(incomes), alt="Receitas extras do mês, com valor, status e data")
 
 
-ENTRY_KIND_TEXT = {"expense": "Despesa", "income": "Entrada", "receivable": "A receber"}
+ENTRY_KIND_TEXT = {"expense": "Despesa", "income": "Receita extra", "receivable": "A receber"}
 RECEIVED_TEXT = {"pending": "Pendente", "paid": "Recebido"}
 
 
