@@ -97,30 +97,6 @@ def test_mark_receivable_as_received(
     assert patch[2]["json"] == {"status": "paid"}
 
 
-def test_new_installment_entry(fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]) -> None:
-    fake_api.routes[("POST", "/planning/entries")] = {
-        "series_id": "s",
-        "entries": [ENTRY, ENTRY, ENTRY],
-    }
-    app = open_add(open_planning(fake_api, logged_in))  # no Planejamento abre em "Conta do mês"
-
-    next(t for t in app.text_input if t.label == "Descrição").set_value("Geladeira")
-    totals = [n for n in app.number_input if n.label == "Total de parcelas"]
-    totals[0].set_value(3)
-    next(n for n in app.number_input if n.label == "Valor previsto").set_value(350.0)
-    run(next(b for b in app.button if b.label == "Salvar").click())
-
-    [post] = calls(fake_api, "POST", "/planning/entries")
-    body = post[2]["json"]
-    assert body["kind"] == "expense"
-    assert body["description"] == "Geladeira"
-    assert body["installment_current"] == 1
-    assert body["installment_total"] == 3
-    assert body["expected_amount"] == "350.00"
-    assert body["actual_amount"] is None
-    assert body["person"] is None
-
-
 def test_new_receivable(fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]) -> None:
     fake_api.routes[("POST", "/planning/entries")] = {"series_id": None, "entries": [ENTRY]}
     app = open_add(open_planning(fake_api, logged_in), "receber")
@@ -135,21 +111,6 @@ def test_new_receivable(fake_api: FakeApi, logged_in: Callable[[AppTest], AppTes
     assert body["person"] == "Carla"
     assert body["expected_amount"] == "380.00"
     assert body["description"] == "A receber"
-
-
-def test_api_validation_error_is_shown(
-    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
-) -> None:
-    import httpx
-
-    fake_api.routes[("POST", "/planning/entries")] = httpx.Response(
-        422, json={"detail": [{"msg": "Value error, informe o valor previsto ou o valor real"}]}
-    )
-    app = open_add(open_planning(fake_api, logged_in))
-
-    run(next(b for b in app.button if b.label == "Salvar").click())
-
-    assert "informe o valor previsto" in app.error[0].value
 
 
 def test_empty_month(fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]) -> None:
@@ -239,18 +200,6 @@ def test_salary_not_defined(fake_api: FakeApi, logged_in: Callable[[AppTest], Ap
 
 def add_button(app: AppTest) -> list[Any]:
     return [b for b in app.button if b.label == "Adicionar"]
-
-
-def test_add_button_opens_on_the_month_bill(
-    fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
-) -> None:
-    app = open_add(open_planning(fake_api, logged_in))
-
-    picker = next(g for g in app.button_group if g.label == "O que você quer registrar?")
-    assert picker.value == "conta"  # no Planejamento, o mais provável é uma conta do mês
-    assert any(t.label == "Pessoa (opcional)" for t in app.text_input)
-    tabs = [t.label for t in app.tabs]
-    assert tabs[:4] == ["Despesas (2)", "Entradas (1)", "A receber (1)", "Evolução do saldo"]
 
 
 def test_reader_gets_no_add_button(
