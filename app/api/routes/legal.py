@@ -111,9 +111,11 @@ valor das contas e metas; no convite, o nome de quem convidou e o do workspace) 
 a entrega. Todo resumo diário tem um link para parar de receber.</p>
 
 <h2>Cookies</h2>
-<p>Usamos só o necessário para o login funcionar: ao entrar com o Google, a interface guarda
-um cookie de sessão. Não usamos cookies de rastreamento nem de publicidade, e as
-estatísticas de uso do Streamlit estão desligadas.</p>
+<p>Usamos só o necessário para o login funcionar: ao entrar, a interface guarda um cookie de
+sessão (<code>fintrack_session</code>) para você continuar logado se recarregar a página. Ele
+vence junto com o login, em até 1 hora, e é apagado ao sair. Ao entrar com o Google, o
+Streamlit guarda também o cookie de login do Google. Não usamos cookies de rastreamento nem
+de publicidade, e as estatísticas de uso do Streamlit estão desligadas.</p>
 
 <h2>Conta demo</h2>
 <p>A conta demo é pública e é apagada e recriada a cada nova versão do app. Não coloque
