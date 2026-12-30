@@ -35,7 +35,7 @@ def planning(fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]) -> AppT
     fake_api.routes[("PATCH", "/planning/entries/20")] = {}
     for entry_id in (11, 15):
         fake_api.routes[("DELETE", f"/planning/entries/{entry_id}")] = httpx.Response(204)
-    return open_page(run(logged_in(AppTest.from_file(APP))), "Planejamento")
+    return open_page(run(logged_in(AppTest.from_file(APP))), "Meu mês")
 
 
 def text(app: AppTest, label: str) -> Any:
@@ -217,7 +217,7 @@ def test_viewer_cannot_fix_planning_entries(
     fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
 ) -> None:
     fake_api.routes[("GET", "/workspaces")] = [{**CASA, "role": "viewer", "is_default": True}]
-    app = open_page(run(as_member(logged_in(AppTest.from_file(APP)))), "Planejamento")
+    app = open_page(run(as_member(logged_in(AppTest.from_file(APP)))), "Meu mês")
     assert not [e for e in app.expander if "Corrigir" in e.label]
 
 
@@ -228,7 +228,7 @@ def test_viewer_cannot_fix_planning_entries(
 def transactions(fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]) -> AppTest:
     fake_api.routes[("PATCH", "/transactions/1")] = {}
     fake_api.routes[("DELETE", "/transactions/1")] = httpx.Response(204)
-    return open_page(run(logged_in(AppTest.from_file(APP))), "Transações")
+    return open_page(run(logged_in(AppTest.from_file(APP))), "Extrato")
 
 
 def test_fix_a_transaction(transactions: AppTest, fake_api: FakeApi) -> None:

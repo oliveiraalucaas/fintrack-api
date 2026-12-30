@@ -546,10 +546,10 @@ ADD_CHOICES = {
     "receber": "A receber",
 }
 ADD_HELP = {
-    "lancamento": "Um gasto ou uma receita do mês, já pago ou ainda por pagar. Entra no "
-    "Planejamento e, se já foi pago de uma conta, também no Painel.",
-    "receber": "Um valor que outra pessoa vai devolver para você. Entra no Planejamento, "
-    "em A receber.",
+    "lancamento": "Um gasto ou uma receita do mês, já pago ou ainda por pagar. Entra em "
+    "Meu mês e, se já foi pago de uma conta, também no Extrato e no Painel.",
+    "receber": "Um valor que outra pessoa vai devolver para você. Entra em Meu mês, "
+    "na aba A receber.",
 }
 
 
@@ -600,17 +600,17 @@ HELP_STEPS: list[tuple[str, str, str | None, dict[str, Any]]] = [
         {"secao": "cadastros"},
     ),
     (
-        "Importe o extrato ou use Adicionar",
-        "Mande o CSV ou OFX do banco. Para um gasto solto, use o botão **Adicionar** "
-        "no topo de qualquer página.",
-        "transacoes",
+        "Lance o mês ou importe o extrato",
+        "Use o botão **Adicionar** no topo de qualquer página para uma despesa ou receita. "
+        "Se preferir, mande o CSV ou OFX do banco no Extrato.",
+        "extrato",
         {"aba": "importar"},
     ),
     (
         "Categorize o que faltou e crie regras",
         "Escolha a categoria na tabela. Com uma regra, as próximas importações já "
         "chegam categorizadas.",
-        "transacoes",
+        "extrato",
         {
             "aba": "lista",
             "tx-search": "",
@@ -627,9 +627,10 @@ HELP_STEPS: list[tuple[str, str, str | None, dict[str, Any]]] = [
         {},
     ),
     (
-        "Planeje o mês",
-        "Salário, contas do mês e o que tem a receber. Marque o status direto na tabela.",
-        "planejamento",
+        "Acompanhe o mês",
+        "Em **Meu mês** fica tudo: salário, contas, receitas extras, a receber e o que veio "
+        "do extrato. Marque o que já pagou direto na tabela.",
+        "meu-mes",
         {},
     ),
     (
@@ -680,7 +681,7 @@ def needs_help() -> bool:
 
 
 def period_picker() -> None:
-    """Mês do app todo, na barra lateral: vale para Painel, Planejamento e Transações e
+    """Mês do app todo, na barra lateral: vale para Painel, Meu mês e Extrato e
     fica no endereço (?mes=2026-12), então não se perde ao trocar de página."""
     today = dt.date.today()
     options = [*month_options(today), CUSTOM_PERIOD]
@@ -768,9 +769,9 @@ def first_steps() -> bool:
             ),
             (
                 has_transactions,
-                "Importe um extrato ou lance uma transação",
-                "Transações > Importar extrato",
-                "transacoes",
+                "Importe um extrato do banco",
+                "Extrato > Importar extrato",
+                "extrato",
                 {"aba": "importar"},
             ),
             (
@@ -832,7 +833,7 @@ def today_page() -> None:
     with left:
         budgets_card(month)
     with right:
-        month_card(today, plan)
+        month_card(plan)
 
 
 def bills_card(due: list[dict[str, Any]], today: dt.date) -> None:
@@ -857,9 +858,9 @@ def bills_card(due: list[dict[str, Any]], today: dt.date) -> None:
                 st.toast(f"{entry['description']} marcada como paga")
                 st.rerun()
         if len(due) > 6:
-            st.caption(f"E mais {len(due) - 6} no Planejamento.")
-        if st.button("Abrir o Planejamento", icon=":material/event_note:", type="tertiary"):
-            st.switch_page(st.session_state["nav_pages"]["planejamento"])
+            st.caption(f"E mais {len(due) - 6} em Meu mês.")
+        if st.button("Abrir Meu mês", icon=":material/event_note:", type="tertiary"):
+            st.switch_page(st.session_state["nav_pages"]["meu-mes"])
 
 
 def uncategorized_card(today: dt.date) -> None:
@@ -911,23 +912,18 @@ def budgets_card(month: str) -> None:
                 open_transactions(budget["category_id"])
 
 
-def month_card(today: dt.date, plan: dict[str, Any]) -> None:
+def month_card(plan: dict[str, Any]) -> None:
+    """Os mesmos números de Meu mês (o mês todo, com o extrato), em três cartões."""
     with st.card("Resumo do mês", icon=":material/insights:"):
-        summary = call(
-            client().get,
-            "/reports/summary",
-            start_date=today.replace(day=1),
-            end_date=today,
-        )
         metric_grid(
             "today",
             [
-                ("Entrou", brl_whole(summary["income"]), "Receitas das transações até hoje"),
-                ("Saiu", brl_whole(summary["expenses"]), "Despesas das transações até hoje"),
+                ("Renda do mês", brl_whole(plan["total_income"]), income_note(plan)),
+                ("Despesas do mês", brl_whole(plan["expenses_total"]), expenses_note(plan)),
                 (
                     "Sobra prevista",
                     brl_whole(plan["forecast_surplus"]),
-                    "Pelo Planejamento: renda total menos todas as contas do mês",
+                    "Renda + a receber - todas as contas previstas do mês",
                 ),
             ],
             per_row=3,
@@ -937,7 +933,7 @@ def month_card(today: dt.date, plan: dict[str, Any]) -> None:
 def open_transactions(
     category_id: int | None = None, uncategorized: bool = False, kind: str = "Todas"
 ) -> None:
-    """Do Painel para a lista de Transações com os filtros prontos (o mês já é o mesmo)."""
+    """Do Painel para a lista do Extrato com os filtros prontos (o mês já é o mesmo)."""
     st.session_state["aba"] = "lista"
     st.session_state["tx-search"] = ""
     st.session_state["tx-category"] = category_id
@@ -947,7 +943,7 @@ def open_transactions(
     # o gráfico guarda a barra clicada: sem limpar, voltar ao Painel mandaria de novo para cá
     for chart in ("grafico-categorias", "grafico-metas"):
         st.session_state.pop(chart, None)
-    st.switch_page(st.session_state["nav_pages"]["transacoes"])
+    st.switch_page(st.session_state["nav_pages"]["extrato"])
 
 
 def dashboard() -> None:
@@ -1141,7 +1137,7 @@ def dashboard() -> None:
 
 
 TRANSACTION_SECTIONS = {
-    "lista": "Lançamentos",
+    "lista": "Transações",
     "importar": "Importar extrato",
     "regras": "Regras",
 }
@@ -1165,8 +1161,12 @@ def section_picker(key: str, sections: dict[str, str], default: str) -> str:
 
 def transactions_page(section: str = "lista") -> None:
     head = st.container(horizontal=True, vertical_alignment="bottom")
-    head.header("Transações")
+    head.header("Extrato")
     add_button(head)
+    st.caption(
+        "O que passou pelas suas contas: importe o arquivo do banco, categorize e corrija. "
+        "Os totais do mês ficam em Meu mês."
+    )
     chosen = section_picker("aba", TRANSACTION_SECTIONS, section)
     # só a seção escolhida roda: as outras não fazem chamadas à API
     {"lista": transactions_list, "importar": import_section, "regras": rules_section}[chosen]()
@@ -1848,11 +1848,11 @@ def entries_frame(entries: list[dict[str, Any]], receivable: bool = False) -> pd
 
 def planning_page() -> None:
     head = st.container(horizontal=True, vertical_alignment="bottom")
-    head.header("Planejamento")
+    head.header("Meu mês")
     add_button(head)  # quem só lê não tem onde lançar
     st.caption(
-        "Contas do mês, parcelas e valores a receber de outras pessoas, com valor previsto "
-        "e valor real."
+        "Tudo do mês num lugar só: salário, contas e parcelas, receitas extras, o que outras "
+        "pessoas devem a você e os gastos que vieram do extrato."
     )
     api = client()
     month = selected_month()
@@ -2496,7 +2496,7 @@ def entry_form(kind_default: str = "expense") -> None:
                 "De qual conta saiu" if kind == "expense" else "Em qual conta entrou",
                 [*by_id, None],
                 format_func=lambda a: "Não informar" if a is None else by_id[a],
-                help="Com a conta, entra também nas Transações e no Painel.",
+                help="Com a conta, entra também no Extrato e no Painel.",
             )
         if not st.form_submit_button("Salvar", type="primary", width="stretch"):
             return
@@ -2958,13 +2958,15 @@ def admin_page() -> None:
 PAGES = {
     "Hoje": (today_page, "hoje", ":material/today:"),
     "Painel": (dashboard, "painel", ":material/dashboard:"),
-    "Planejamento": (planning_page, "planejamento", ":material/event_note:"),
-    "Transações": (transactions_page, "transacoes", ":material/receipt_long:"),
+    "Meu mês": (planning_page, "meu-mes", ":material/event_note:"),
+    "Extrato": (transactions_page, "extrato", ":material/receipt_long:"),
     "Configurações": (settings_page, "configuracoes", ":material/settings:"),
 }
 # fora do menu, mas os endereços continuam abrindo (links salvos): cada um cai na seção
 # certa de uma das páginas acima
 HIDDEN_PAGES = {
+    "Planejamento": (planning_page, "planejamento", ":material/event_note:"),
+    "Transações": (transactions_page, "transacoes", ":material/receipt_long:"),
     "Importar extrato": (import_page, "importar", ":material/upload_file:"),
     "Regras": (rules_page, "regras", ":material/rule:"),
     "Exportar": (export_page, "exportar", ":material/download:"),

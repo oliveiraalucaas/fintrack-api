@@ -15,6 +15,8 @@ from tests.conftest import APP, FakeApi, echarts, open_add
 PAGE_PATHS = {
     "Hoje": "hoje",
     "Painel": "painel",
+    "Meu mês": "meu-mes",
+    "Extrato": "extrato",
     "Planejamento": "planejamento",
     "Transações": "transacoes",
     "Importar extrato": "importar",
@@ -27,8 +29,10 @@ PAGE_PATHS = {
 }
 # endereço antigo -> título da página que ele abre agora
 OPENS = {
-    "Importar extrato": "Transações",
-    "Regras": "Transações",
+    "Planejamento": "Meu mês",
+    "Transações": "Extrato",
+    "Importar extrato": "Extrato",
+    "Regras": "Extrato",
     "Exportar": "Painel",
     "Membros": "Configurações",
     "Minha conta": "Configurações",
@@ -104,7 +108,8 @@ def test_login_page_and_demo_login(fake_api: FakeApi) -> None:
     login_call = next(c for c in fake_api.calls if c[1] == "/auth/login")
     assert login_call[2]["data"] == {"username": "demo@fintrack.dev", "password": "demo1234"}
     assert app.header[0].value == "Hoje"  # a página inicial
-    assert [m.value for m in app.metric] == ["R$ 7.233", "R$ 2.496", "R$ 5.333"]
+    # os mesmos números de Meu mês: renda, despesas e sobra prevista
+    assert [m.value for m in app.metric] == ["R$ 8.100", "R$ 3.500", "R$ 5.333"]
 
 
 def test_wrong_password_shows_error(fake_api: FakeApi) -> None:
@@ -169,7 +174,7 @@ def test_expired_token_logs_out(fake_api: FakeApi, logged_in: Callable[[AppTest]
 
 
 def test_api_errors_are_shown(fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]) -> None:
-    fake_api.routes[("GET", "/reports/summary")] = httpx.Response(
+    fake_api.routes[("GET", "/planning/summary")] = httpx.Response(
         422, json={"detail": [{"msg": "start_date precisa ser anterior"}]}
     )
     app = run(logged_in(AppTest.from_file(APP)))
@@ -181,7 +186,7 @@ def test_transactions_page_formats_values(
     fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
 ) -> None:
     app = run(logged_in(AppTest.from_file(APP)))
-    open_page(app, "Transações")
+    open_page(app, "Extrato")
 
     frame: Any = app.dataframe[0].value
     assert frame.iloc[0].to_dict() == {
@@ -212,12 +217,12 @@ def test_metric_cards_are_in_a_responsive_grid(
 def test_link_to_a_page_while_logged_out_opens_it_after_login(fake_api: FakeApi) -> None:
     # Um link salvo (/planejamento) mostra o login, sem "Page not found",
     # e depois de entrar abre a página pedida.
-    app = open_page(AppTest.from_file(APP), "Planejamento")
+    app = open_page(AppTest.from_file(APP), "Planejamento")  # o endereço antigo
     assert app.title[0].value == "FinTrack"
 
     run(next(b for b in app.button if b.label == "Entrar com a conta demo").click())
 
-    assert app.header[0].value == "Planejamento"
+    assert app.header[0].value == "Meu mês"
 
 
 def test_login_page_links_privacy_and_terms(fake_api: FakeApi) -> None:
@@ -309,7 +314,7 @@ def test_category_is_edited_in_the_table(
         {"id": 2, "name": "Lazer", "kind": "expense"},
     ]
     fake_api.routes[("PATCH", "/transactions/1")] = {"id": 1}
-    app = open_page(run(logged_in(AppTest.from_file(APP))), "Transações")
+    app = open_page(run(logged_in(AppTest.from_file(APP))), "Extrato")
 
     [editor] = [e for e in app.dataframe if "tx-editor" in str(e.proto)]
     assert "Categoria" in editor.value.columns
@@ -413,7 +418,7 @@ def test_first_steps_show_what_is_missing(
     ("step", "header", "state"),
     [
         ("first-step-1", "Configurações", {"secao": "cadastros"}),
-        ("first-step-2", "Transações", {"aba": "importar"}),
+        ("first-step-2", "Extrato", {"aba": "importar"}),
         ("first-step-3", "Painel", {}),
     ],
 )
@@ -488,7 +493,7 @@ def test_sidebar_month_is_kept_across_pages(
     app = run(month_picker(app).set_value("2026-11"))
 
     fake_api.calls.clear()
-    app = open_page(app, "Planejamento")
+    app = open_page(app, "Meu mês")
 
     plan = [c[2]["params"] for c in fake_api.calls if c[1] == "/planning/summary"]
     assert plan and all(p["month"] == "2026-11" for p in plan)
@@ -507,9 +512,7 @@ def test_custom_period_asks_for_the_dates(
     assert (str(summary["start_date"]), str(summary["end_date"])) == ("2026-03-01", "2026-03-15")
 
 
-@pytest.mark.parametrize(
-    ("page", "default"), [("Painel", "lancamento"), ("Transações", "lancamento")]
-)
+@pytest.mark.parametrize(("page", "default"), [("Painel", "lancamento"), ("Extrato", "lancamento")])
 def test_add_button_is_on_every_page(
     fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest], page: str, default: str
 ) -> None:
@@ -619,7 +622,7 @@ def test_dashboard_card_opens_the_filtered_transactions(
 
     app = run(next(b for b in app.button if b.label == "Ver despesas").click())
 
-    assert app.header[0].value == "Transações"
+    assert app.header[0].value == "Extrato"
     assert next(s for s in app.selectbox if s.label == "Tipo").value == "Despesas"
     listed = [c for c in fake_api.calls if c[1] == "/transactions"][-1][2]["params"]
     assert listed["kind"] == "expense"
@@ -628,7 +631,7 @@ def test_dashboard_card_opens_the_filtered_transactions(
 def test_transactions_can_be_filtered_by_category(
     fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
 ) -> None:
-    app = open_page(run(logged_in(AppTest.from_file(APP))), "Transações")
+    app = open_page(run(logged_in(AppTest.from_file(APP))), "Extrato")
 
     app = run(next(s for s in app.selectbox if s.label == "Categoria").set_value(1))
 
@@ -693,7 +696,7 @@ def test_today_sends_to_the_uncategorized_transactions(
 
     app = run(next(b for b in app.button if b.label == "Categorizar").click())
 
-    assert app.header[0].value == "Transações"
+    assert app.header[0].value == "Extrato"
     assert next(c for c in app.checkbox if c.label == "Só sem categoria").value is True
 
 
@@ -742,9 +745,9 @@ def test_help_opens_alone_for_a_new_user_only(
     ("step", "header", "state"),
     [
         ("help-go-2", "Configurações", {"secao": "cadastros"}),
-        ("help-go-3", "Transações", {"aba": "importar"}),
-        ("help-go-4", "Transações", {"aba": "lista", "tx-uncategorized": True}),
-        ("help-go-6", "Planejamento", {}),
+        ("help-go-3", "Extrato", {"aba": "importar"}),
+        ("help-go-4", "Extrato", {"aba": "lista", "tx-uncategorized": True}),
+        ("help-go-6", "Meu mês", {}),
         ("help-go-8", "Configurações", {"secao": "membros"}),
     ],
 )

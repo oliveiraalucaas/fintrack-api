@@ -51,11 +51,11 @@ def test_picker_sends_the_chosen_workspace(
     picker = app.sidebar.selectbox(key="workspace_id")
     assert picker.value == 1  # abre no workspace padrão
     assert picker.options == ["Pessoal · dono", "Casa · editor"]
-    assert workspace_header(fake_api, "/reports/summary") == "1"
+    assert workspace_header(fake_api, "/planning/summary") == "1"
 
     run(picker.set_value(2))
 
-    assert workspace_header(fake_api, "/reports/summary") == "2"
+    assert workspace_header(fake_api, "/planning/summary") == "2"
     assert app.session_state["workspace_id"] == 2
 
 
@@ -66,7 +66,7 @@ def test_viewer_gets_read_only_pages(
     app = run(logged_in(AppTest.from_file(APP)))
     assert any("pode consultar tudo" in c.value for c in app.caption)
 
-    open_page(app, "Planejamento")
+    open_page(app, "Meu mês")
     # os botões de formulário (st.form_submit_button) também aparecem em app.button
     labels = [b.label for b in app.button]
     assert not {"Salvar", "Confirmar", "Marcar como recebido"} & set(labels)
@@ -85,7 +85,7 @@ def test_editor_sees_the_forms(fake_api: FakeApi, logged_in: Callable[[AppTest],
     app = run(logged_in(AppTest.from_file(APP)))
     assert not any("pode consultar tudo" in c.value for c in app.caption)
 
-    open_page(app, "Planejamento")
+    open_page(app, "Meu mês")
 
     assert [n for n in app.number_input if n.label == "Valor do salário"]
 
@@ -270,7 +270,7 @@ def test_shared_planning_shows_author_and_each_salary(
     fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
 ) -> None:
     fake_api.routes[("GET", "/planning/summary")] = shared_summary(fake_api)
-    app = open_page(run(logged_in(AppTest.from_file(APP))), "Planejamento")
+    app = open_page(run(logged_in(AppTest.from_file(APP))), "Meu mês")
 
     expenses = app.dataframe[0].value
     assert list(expenses["Lançado por"]) == ["Usuária Demo", "Bruno Costa"]
@@ -281,7 +281,7 @@ def test_shared_planning_shows_author_and_each_salary(
 def test_single_author_hides_the_column(
     fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
 ) -> None:
-    app = open_page(run(logged_in(AppTest.from_file(APP))), "Planejamento")
+    app = open_page(run(logged_in(AppTest.from_file(APP))), "Meu mês")
 
     assert "Lançado por" not in app.dataframe[0].value.columns
 
@@ -295,7 +295,7 @@ def test_changing_page_reloads_roles(
     assert not any("pode consultar tudo" in c.value for c in app.caption)
 
     fake_api.routes[("GET", "/workspaces")] = [{**CASA, "role": "viewer", "is_default": True}]
-    open_page(app, "Planejamento")
+    open_page(app, "Meu mês")
 
     assert any("pode consultar tudo" in c.value for c in app.caption)
 

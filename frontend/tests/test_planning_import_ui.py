@@ -44,7 +44,7 @@ def import_calls(fake_api: FakeApi) -> list[str]:
 
 
 def upload_sheet(fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]) -> AppTest:
-    app = open_page(run(as_member(logged_in(AppTest.from_file(APP)))), "Planejamento")
+    app = open_page(run(as_member(logged_in(AppTest.from_file(APP)))), "Meu mês")
     return run(app.file_uploader[0].set_value(SHEET))
 
 
@@ -136,7 +136,7 @@ def test_import_section_opens_when_the_planning_is_empty(
     def section(app: AppTest) -> Any:
         return next(e for e in app.expander if e.label.startswith("Importar planilha"))
 
-    app = open_page(run(as_member(logged_in(AppTest.from_file(APP)))), "Planejamento")
+    app = open_page(run(as_member(logged_in(AppTest.from_file(APP)))), "Meu mês")
     assert section(app).proto.expanded is False
 
     empty = {**fake_api.routes[("GET", "/planning/summary")], "available_months": []}
@@ -147,7 +147,7 @@ def test_import_section_opens_when_the_planning_is_empty(
 def test_public_demo_cannot_import_a_sheet(
     fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
 ) -> None:
-    app = open_page(run(logged_in(AppTest.from_file(APP))), "Planejamento")
+    app = open_page(run(logged_in(AppTest.from_file(APP))), "Meu mês")
 
     assert not app.get("file_uploader")
     assert any("crie uma conta para importar a sua planilha" in i.value for i in app.info)
@@ -158,7 +158,7 @@ def test_viewer_cannot_import_a_sheet(
 ) -> None:
     fake_api.routes[("GET", "/workspaces")] = [{**CASA, "role": "viewer", "is_default": True}]
 
-    app = open_page(run(as_member(logged_in(AppTest.from_file(APP)))), "Planejamento")
+    app = open_page(run(as_member(logged_in(AppTest.from_file(APP)))), "Meu mês")
 
     assert not app.get("file_uploader")
     assert not [e for e in app.expander if e.label.startswith("Importar planilha")]
@@ -207,7 +207,7 @@ def click(app: AppTest, label: str) -> AppTest:
 
 def open_with_history(fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]) -> AppTest:
     with_history(fake_api)
-    return open_page(run(as_member(logged_in(AppTest.from_file(APP)))), "Planejamento")
+    return open_page(run(as_member(logged_in(AppTest.from_file(APP)))), "Meu mês")
 
 
 def test_history_lists_each_import(
@@ -316,7 +316,7 @@ def test_undo_right_after_importing_keeps_the_section_in_place(
 def test_no_history_before_the_first_import(
     fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
 ) -> None:
-    app = open_page(run(as_member(logged_in(AppTest.from_file(APP)))), "Planejamento")
+    app = open_page(run(as_member(logged_in(AppTest.from_file(APP)))), "Meu mês")
 
     assert not [m for m in app.markdown if m.value == "**Importações feitas**"]
     assert not [b for b in app.button if b.label == "Desfazer esta importação"]
@@ -325,7 +325,7 @@ def test_no_history_before_the_first_import(
 def test_template_download_is_offered_without_fetching_it_up_front(
     fake_api: FakeApi, logged_in: Callable[[AppTest], AppTest]
 ) -> None:
-    app = open_page(run(as_member(logged_in(AppTest.from_file(APP)))), "Planejamento")
+    app = open_page(run(as_member(logged_in(AppTest.from_file(APP)))), "Meu mês")
 
     labels = [b.proto.label for b in app.get("download_button")]
     assert "Baixar modelo de planilha" in labels
