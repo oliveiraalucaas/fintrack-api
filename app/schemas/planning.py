@@ -135,15 +135,30 @@ class PlanningSummary(BaseModel):
     salary_by_member: list[MemberSalary] = Field(
         description="Salário fixo de cada membro no mês, do maior para o menor"
     )
+    extra_income: Money = Field(
+        description="Receitas extras lançadas no mês (freelas...), valor real ou o previsto"
+    )
+    statement_income: Money = Field(
+        description="Receitas do extrato no mês que não estão ligadas a um lançamento"
+    )
+    statement_expenses: Money = Field(
+        description="Gastos do extrato no mês (em valor positivo) não ligados a um lançamento"
+    )
+    statement_count: int = Field(description="Quantas transações avulsas do extrato há no mês")
     total_income: Money = Field(
-        description="Entradas do mês: salário fixo + entradas lançadas (valor real, ou o previsto)"
+        description="Entradas do mês: salário fixo + receitas extras + receitas avulsas do extrato"
     )
     receivables_total: Money = Field(description="A receber de terceiros no mês, ainda pendente")
     total_with_receivables: Money = Field(description="Renda total: entradas + a receber")
     expenses_total: Money = Field(
-        description="Despesas do mês: valor real, ou o previsto quando ainda não há real"
+        description=(
+            "Despesas do mês: valor real, ou o previsto quando ainda não há real, mais os gastos "
+            "avulsos do extrato"
+        )
     )
-    expenses_expected: Money = Field(description="Soma dos valores previstos das despesas")
+    expenses_expected: Money = Field(
+        description="Valores previstos das despesas mais os gastos avulsos do extrato"
+    )
     expenses_pending: Money = Field(description="Despesas ainda não pagas")
     current_balance: Money = Field(description="Saldo atual: entradas - despesas")
     forecast_surplus: Money = Field(
@@ -226,3 +241,33 @@ class PlanningImportRead(BaseModel):
 
 class PlanningImportUndone(BaseModel):
     deleted_entries: int
+
+
+class MatchSuggestion(BaseModel):
+    """Transação do extrato que parece ter pago um lançamento do mês."""
+
+    transaction_id: int
+    transaction_date: dt.date
+    transaction_description: str
+    transaction_amount: Money = Field(description="Negativo para gasto, positivo para receita")
+    entry_id: int
+    entry_kind: PlannedKind
+    entry_due_date: dt.date
+    entry_description: str
+    entry_amount: Money = Field(description="Valor real do lançamento, ou o previsto")
+    reason: str = Field(description="Por que o par foi sugerido")
+
+
+class MatchPair(BaseModel):
+    transaction_id: int
+    entry_id: int
+
+
+class MatchAccept(BaseModel):
+    """Pares a ligar, todos de uma vez (se um falhar, nenhum é ligado)."""
+
+    pairs: list[MatchPair] = Field(min_length=1, max_length=500)
+
+
+class MatchAccepted(BaseModel):
+    linked: int

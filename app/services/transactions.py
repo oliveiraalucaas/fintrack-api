@@ -3,7 +3,8 @@ from sqlalchemy.orm import Session
 
 from app.models.account import Account
 from app.models.category import Category
-from app.models.enums import CategorizedBy
+from app.models.enums import CategorizedBy, PlannedKind, PlannedStatus
+from app.models.planned_entry import PlannedEntry
 from app.models.transaction import Transaction
 from app.schemas.transaction import (
     RecategorizeRequest,
@@ -13,7 +14,7 @@ from app.schemas.transaction import (
     TransactionUpdate,
 )
 from app.services.categorization import Categorizer, apply_rules
-from app.services.errors import InvalidReferenceError, NotFoundError
+from app.services.errors import ConflictError, InvalidReferenceError, NotFoundError
 
 
 def get_owned(db: Session, workspace_id: int, transaction_id: int) -> Transaction:
@@ -103,16 +104,49 @@ def create_transaction(
     return transaction
 
 
+def link_entry(db: Session, workspace_id: int, transaction: Transaction, entry_id: int) -> None:
+    """Liga a transação ao lançamento que ela pagou e marca o lançamento como pago."""
+    entry = db.scalar(
+        select(PlannedEntry).where(
+            PlannedEntry.id == entry_id, PlannedEntry.workspace_id == workspace_id
+        )
+    )
+    if entry is None:
+        raise InvalidReferenceError("planned_entry_id não corresponde a um lançamento seu")
+    if (entry.kind == PlannedKind.EXPENSE) != (transaction.amount < 0):
+        raise InvalidReferenceError(
+            "uma despesa só pode ser paga por um gasto, e uma entrada só por uma receita"
+        )
+    taken = db.scalar(
+        select(Transaction.id).where(
+            Transaction.planned_entry_id == entry_id, Transaction.id != transaction.id
+        )
+    )
+    if taken is not None:
+        raise ConflictError("esse lançamento já está ligado a outra transação")
+    transaction.planned_entry_id = entry_id
+    entry.status = PlannedStatus.PAID
+    entry.actual_amount = abs(transaction.amount)
+
+
 def update_transaction(
     db: Session, workspace_id: int, transaction: Transaction, data: TransactionUpdate
 ) -> Transaction:
     changes = data.model_dump(exclude_unset=True)
+    entry_id = changes.pop("planned_entry_id", ...)
     if "account_id" in changes:
         _ensure_account(db, workspace_id, changes["account_id"])
     if "category_id" in changes:
         _ensure_category(db, workspace_id, changes["category_id"])
     for field, value in changes.items():
         setattr(transaction, field, value)
+    if entry_id is None:
+        transaction.planned_entry_id = None  # soltar não mexe no lançamento
+    elif entry_id is not ...:
+        link_entry(db, workspace_id, transaction, entry_id)
+    elif "amount" in changes and transaction.planned_entry_id is not None:
+        # o valor pago mudou: o lançamento ligado acompanha (e o sinal ainda precisa bater)
+        link_entry(db, workspace_id, transaction, transaction.planned_entry_id)
     if "category_id" in changes:
         transaction.categorized_by = CategorizedBy.MANUAL
     elif {"description", "amount"} & changes.keys():

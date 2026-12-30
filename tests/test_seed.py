@@ -1,4 +1,5 @@
 import datetime as dt
+from decimal import Decimal
 
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
@@ -58,7 +59,14 @@ def test_seed_creates_planning_for_current_month(db: Session, client: TestClient
 
     plan = client.get("/planning/summary", params={"month": "2026-11"}, headers=headers).json()
     assert plan["salary"] == "7200.00"
-    assert plan["total_income"] == "8100.00"  # salário fixo + freela
+    assert plan["extra_income"] == "900.00"  # o freela
+    # o depósito do salário no extrato não soma de novo; o rendimento da poupança, sim
+    assert Decimal(plan["total_income"]) == 7200 + 900 + Decimal(plan["statement_income"])
+    assert 0 < Decimal(plan["statement_income"]) < 100
+    # as contas do mês que vieram no extrato estão ligadas a ele: nada sobra para ligar
+    assert (
+        client.get("/planning/matches", params={"month": "2026-11"}, headers=headers).json() == []
+    )
     assert plan["receivables_total"] == "750.00"
     assert [p["person"] for p in plan["receivables_by_person"]] == ["Carla", "Bruno"]
     assert plan["available_months"][-1] == "2027-07"  # 12ª parcela do notebook

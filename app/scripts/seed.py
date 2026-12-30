@@ -33,7 +33,16 @@ from app.schemas.budget import BudgetCreate
 from app.schemas.planning import PlannedEntryCreate, SalaryUpdate
 from app.schemas.transaction import TransactionCreate
 from app.schemas.user import UserCreate
-from app.services import accounts, budgets, imports, planning, transactions, users, workspaces
+from app.services import (
+    accounts,
+    budgets,
+    imports,
+    planning,
+    reconcile,
+    transactions,
+    users,
+    workspaces,
+)
 from app.services.categories import list_categories
 
 DEMO_EMAIL = get_settings().demo_email
@@ -151,6 +160,8 @@ def seed(db: Session, today: dt.date, reset: bool = False) -> str:
             db, ws_id, BudgetCreate(category_id=category_ids[name], monthly_limit=Decimal(limit))
         )
     seed_planning(db, ws_id, user.id, today, category_ids)
+    # as contas do mês que já vieram no extrato ficam ligadas a ele (senão somariam duas vezes)
+    reconcile.accept_all(db, ws_id, today.strftime("%Y-%m"))
     seed_shared(db, user, today)
     return f"usuário demo criado: {DEMO_EMAIL} (e o workspace {SHARED_NAME}, com {PARTNER_NAME})"
 
@@ -245,16 +256,18 @@ def seed_planning(
     add(PlannedKind.RECEIVABLE, 28, "Ingresso do show", "120.00", person="Bruno")
 
 
-# (dia, descrição, faixa de valor, categoria, quem lança): o que passa pela conta conjunta
+# (dia, descrição, faixa de valor, categoria, quem lança): o que passa pela conta conjunta.
+# As transferências saem do salário de cada um (já contado pelo salário fixo), por isso
+# ficam na categoria Salário e não somam de novo no mês.
 SHARED_TRANSACTIONS = [
-    (5, "Transferência da Usuária Demo", (3500, 3500), "Outras receitas", "demo"),
-    (5, "Transferência do Rafael Demo", (3500, 3500), "Outras receitas", "partner"),
+    (5, "Transferência da Usuária Demo", (3500, 3500), "Salário", "demo"),
+    (5, "Transferência do Rafael Demo", (3500, 3500), "Salário", "partner"),
     (5, "Aluguel", (-2400, -2400), "Moradia", "partner"),
     (8, "Mercado do mês", (-1250, -980), "Mercado", "demo"),
     (10, "Condomínio", (-650, -650), "Moradia", "demo"),
     (12, "Energia", (-240, -170), "Contas", "demo"),
     (15, "Internet", (-129.9, -129.9), "Contas", "partner"),
-    (18, "Diarista", (-300, -300), "Moradia", "partner"),
+    (18, "Diarista", (-600, -600), "Moradia", "partner"),
     (20, "Pet shop - ração do Thor", (-210, -160), "Outros", "demo"),
     (22, "Feira e hortifrúti", (-220, -140), "Mercado", "partner"),
 ]
@@ -339,6 +352,7 @@ def seed_shared(db: Session, demo: User, today: dt.date) -> None:
         installment_total=6,
         category_id=category_ids["Viagem"],
     )
+    reconcile.accept_all(db, ws_id, today.strftime("%Y-%m"))
 
 
 def main() -> None:  # pragma: no cover - ponto de entrada de linha de comando
