@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import api_client
 import charts
 import formatting
+import session_cookie
 
 
 def reload_if_changed(module: ModuleType) -> None:
@@ -36,6 +37,7 @@ def reload_if_changed(module: ModuleType) -> None:
 reload_if_changed(api_client)
 reload_if_changed(charts)
 reload_if_changed(formatting)
+reload_if_changed(session_cookie)
 
 from api_client import ApiError, FinTrackClient, api_url  # noqa: E402
 from formatting import (  # noqa: E402
@@ -183,11 +185,41 @@ def call(fn: Any, *args: Any, **kwargs: Any) -> Any:
         return fn(*args, **kwargs)
     except ApiError as exc:
         if exc.status_code == 401 and st.session_state.get("token"):
-            st.session_state.clear()
+            end_session()
             st.warning("Sua sessão expirou. Entre de novo.")
             st.rerun()
         st.error(exc.detail)
         st.stop()
+
+
+def end_session() -> None:
+    """Esquece tudo da sessão, inclusive o cookie que mantém o login ao recarregar."""
+    st.session_state.clear()
+    session_cookie.forget()
+
+
+def restore_session() -> None:
+    """Numa sessão nova (a página foi recarregada), entra de novo com o token do cookie.
+
+    Roda uma vez por sessão. O token é conferido na API: vencido ou revogado, o cookie é
+    apagado e a pessoa vê o login."""
+    if st.session_state.get("token") or st.session_state.get("_cookie_checked"):
+        return
+    st.session_state["_cookie_checked"] = True
+    token = session_cookie.saved_token()
+    # quem acabou de sair ainda vê o cookie antigo até a página recarregar
+    if not token or token == st.session_state.get("_cookie_ignored"):
+        return
+    try:
+        user = FinTrackClient(token).get("/users/me")
+    except ApiError:
+        session_cookie.forget()
+        return
+    st.session_state["token"] = token
+    st.session_state["user"] = user
+    st.session_state["help_seen"] = True  # o "Como usar" abre só no login, não ao recarregar
+    if google_enabled() and st.user.is_logged_in:
+        st.session_state["via_google"] = True  # para o Sair apagar também o do Google
 
 
 # ------------------------------------------------------------------ workspaces
@@ -2395,7 +2427,7 @@ def account_section(user: dict[str, Any]) -> None:
         st.caption(user.get("email", ""))
         if st.button("Sair", icon=":material/logout:"):
             via_google = st.session_state.get("via_google")
-            st.session_state.clear()
+            end_session()
             if via_google:
                 st.logout()  # apaga também o cookie do Google, senão entraria de novo
             st.rerun()
@@ -2714,7 +2746,7 @@ def delete_account_section(user: dict[str, Any]) -> None:
         ):
             call(client().delete, "/users/me")
             via_google = st.session_state.get("via_google")
-            st.session_state.clear()
+            end_session()
             st.session_state["farewell"] = "Sua conta e todos os dados foram excluídos."
             if via_google:
                 st.logout()  # senão o cookie do Google entraria de novo e criaria outra conta
@@ -2725,8 +2757,14 @@ def main() -> None:
     st.logo(logo_svg(theme_color("primaryColor"), theme_color("textColor")), size="large")
     if token := st.query_params.get("convite"):
         st.session_state["invite_token"] = token  # guardado até entrar e aceitar
+    session_cookie.note_forget()  # quem acabou de sair não entra de novo com o cookie
+    restore_session()
+    session_cookie.note_forget()  # o cookie pode ter vencido
     google_session()
-    if not st.session_state.get("token"):
+    if st.session_state.get("token"):
+        session_cookie.remember(st.session_state["token"])
+    else:
+        session_cookie.erase()
         # Os endereços das páginas também existem deslogado (mostrando o login):
         # um link para /planejamento abre o login e, depois de entrar, a página
         # pedida, em vez do aviso "Page not found".
