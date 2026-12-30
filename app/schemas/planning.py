@@ -57,7 +57,11 @@ class PlannedEntryCreate(BaseModel):
 
 
 class PlannedEntryUpdate(BaseModel):
-    """Campos omitidos não mudam. Como na planilha, marcar como pago pode trazer o valor real."""
+    """Campos omitidos não mudam. Como na planilha, marcar como pago pode trazer o valor real.
+
+    `null` não apaga status, data, descrição nem valores, com uma exceção: `status: pending`
+    junto com `actual_amount: null` apaga o valor real (desfaz um pagamento lançado por
+    engano)."""
 
     status: PlannedStatus | None = None
     actual_amount: PositiveMoney | None = None

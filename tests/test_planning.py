@@ -365,6 +365,22 @@ def test_mark_as_paid_with_actual_amount(client: TestClient, auth_headers: dict[
     assert data["expenses_pending"] == "0.00"
 
 
+def test_back_to_pending_with_empty_actual_undoes_the_payment(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    entry = create(client, auth_headers, expected_amount="120", actual_amount="100")["entries"][0]
+    client.patch(f"/planning/entries/{entry['id']}", json={"status": "paid"}, headers=auth_headers)
+
+    response = client.patch(
+        f"/planning/entries/{entry['id']}",
+        json={"status": "pending", "actual_amount": None},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200, response.text
+    assert (response.json()["status"], response.json()["actual_amount"]) == ("pending", None)
+
+
 def test_null_does_not_erase_required_fields(
     client: TestClient, auth_headers: dict[str, str]
 ) -> None:

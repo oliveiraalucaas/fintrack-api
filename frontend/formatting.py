@@ -1,6 +1,7 @@
 import datetime as dt
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 # Carimbo do arquivo carregado: o app.py compara com o arquivo em disco e recarrega este
 # módulo quando um deploy o troca sem reiniciar o processo.
@@ -103,3 +104,81 @@ def format_phone(digits: str | None) -> str:
         local = digits[4:]
         return f"({digits[2:4]}) {local[:-4]}-{local[-4:]}"
     return f"+{digits}"
+
+
+def _cents(value: str | float | Decimal | None) -> str | None:
+    return None if value is None else f"{Decimal(str(value)):.2f}"
+
+
+def _text(value: str | None) -> str | None:
+    return (value or "").strip() or None
+
+
+def entry_changes(
+    entry: dict[str, Any],
+    *,
+    description: str,
+    due_date: dt.date,
+    expected: float | None,
+    actual: float | None,
+    person: str,
+    category_id: int | None,
+    status: str,
+    notes: str,
+) -> dict[str, Any]:
+    """Só o que mudou no lançamento do planejamento, no formato do PATCH da API.
+
+    Pessoa, categoria e observações vazias apagam o que havia. Voltar de Pago para Pendente
+    (ou deixar o valor real vazio com Pendente) desfaz um "paguei" lançado por engano e apaga
+    o valor real, a não ser que se digite outro (a API só apaga o valor real assim)."""
+    changes: dict[str, Any] = {}
+    if description.strip() != entry["description"]:
+        changes["description"] = description.strip()
+    if due_date.isoformat() != entry["due_date"]:
+        changes["due_date"] = due_date.isoformat()
+    if expected is not None and _cents(expected) != _cents(entry["expected_amount"]):
+        changes["expected_amount"] = _cents(expected)
+    if _text(person) != _text(entry.get("person")):
+        changes["person"] = _text(person)
+    if entry["kind"] != "receivable" and category_id != entry.get("category_id"):
+        changes["category_id"] = category_id
+    if status != entry["status"]:
+        changes["status"] = status
+    old_actual = _cents(entry.get("actual_amount"))
+    undo_paid = status == "pending" and entry["status"] == "paid"
+    if actual is not None and _cents(actual) != old_actual:
+        changes["actual_amount"] = _cents(actual)
+    elif old_actual is not None and (undo_paid or (actual is None and status == "pending")):
+        changes["status"] = "pending"
+        changes["actual_amount"] = None
+    if _text(notes) != _text(entry.get("notes")):
+        changes["notes"] = _text(notes)
+    return changes
+
+
+def transaction_changes(
+    transaction: dict[str, Any],
+    *,
+    account_id: int,
+    date: dt.date,
+    description: str,
+    amount: float | None,
+    income: bool,
+    notes: str,
+) -> dict[str, Any]:
+    """Só o que mudou na transação, no formato do PATCH. O valor vem sem sinal e o tipo
+    (despesa ou receita) decide o sinal, como no formulário de lançar."""
+    changes: dict[str, Any] = {}
+    if account_id != transaction["account_id"]:
+        changes["account_id"] = account_id
+    if date.isoformat() != transaction["date"]:
+        changes["date"] = date.isoformat()
+    if description.strip() != transaction["description"]:
+        changes["description"] = description.strip()
+    if amount is not None:
+        signed = _cents(amount if income else -amount)
+        if signed != _cents(transaction["amount"]):
+            changes["amount"] = signed
+    if _text(notes) != _text(transaction.get("notes")):
+        changes["notes"] = _text(notes)
+    return changes
