@@ -8,6 +8,9 @@ from app.core.config import get_settings
 from app.models.enums import PlannedKind, PlannedStatus
 from app.schemas.budget import Month
 from app.schemas.planning import (
+    MatchAccept,
+    MatchAccepted,
+    MatchSuggestion,
     PlannedEntryCreate,
     PlannedEntryRead,
     PlannedEntryUpdate,
@@ -19,7 +22,7 @@ from app.schemas.planning import (
     SalaryUpdate,
     SpreadsheetImportResult,
 )
-from app.services import imports, planning, planning_import, planning_template
+from app.services import imports, planning, planning_import, planning_template, reconcile
 from app.services import rate_limit as rate_limits
 
 router = APIRouter(prefix="/planning", tags=["planning"])
@@ -44,6 +47,25 @@ def planning_summary(
     """Resumo do mês: entradas, renda total, despesas, saldo atual, previsão de sobra,
     a receber de terceiros (por pessoa) e a evolução do saldo mês a mês."""
     return planning.summary(db, ws.id, month or today.strftime("%Y-%m"))
+
+
+@router.get("/matches", response_model=list[MatchSuggestion])
+def planning_matches(
+    db: DbSession,
+    ws: CurrentWorkspace,
+    today: Today,
+    month: Annotated[Month | None, Query(description="AAAA-MM; padrão: mês atual")] = None,
+) -> list[MatchSuggestion]:
+    """Transações do extrato que parecem ter pago lançamentos do mês. Ligar o par evita
+    contar a mesma conta duas vezes no resumo."""
+    return reconcile.suggest(db, ws.id, month or today.strftime("%Y-%m"))
+
+
+@router.post("/matches", response_model=MatchAccepted)
+def accept_matches(db: DbSession, ws: EditorWorkspace, body: MatchAccept) -> MatchAccepted:
+    """Liga as transações aos lançamentos (cada lançamento fica pago com o valor da sua)."""
+    pairs = [(p.transaction_id, p.entry_id) for p in body.pairs]
+    return MatchAccepted(linked=reconcile.accept(db, ws.id, pairs))
 
 
 @router.get("/salary", response_model=SalaryStatus)

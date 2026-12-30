@@ -35,6 +35,14 @@ class TransactionUpdate(BaseModel):
     description: Description | None = None
     amount: Money | None = None
     notes: Notes | None = None
+    planned_entry_id: int | None = Field(
+        None,
+        description=(
+            "Lançamento do mês que esta transação pagou (despesa com valor negativo; entrada "
+            "ou a receber com valor positivo). Ligar marca o lançamento como pago com o valor "
+            "da transação; `null` solta, e o lançamento continua como está."
+        ),
+    )
 
     @model_validator(mode="after")
     def _validate(self) -> Self:
@@ -57,6 +65,9 @@ class TransactionRead(BaseModel):
     amount: Money
     notes: str | None
     import_id: int | None
+    planned_entry_id: int | None = Field(
+        description="Lançamento do mês que ela pagou; ligada, não soma de novo no resumo do mês"
+    )
     categorized_by: CategorizedBy | None = Field(
         description="manual: escolhida pelo usuário; rule: aplicada por uma regra"
     )

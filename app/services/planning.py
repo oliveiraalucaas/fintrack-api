@@ -19,6 +19,7 @@ from app.models.category import Category
 from app.models.enums import CategoryKind, PlannedKind, PlannedStatus
 from app.models.planned_entry import PlannedEntry
 from app.models.salary import SalarySetting
+from app.models.transaction import Transaction
 from app.models.user import User
 from app.schemas.planning import (
     MemberSalary,
@@ -200,12 +201,60 @@ def list_people(db: Session, workspace_id: int) -> list[str]:
 
 
 def _available_months(db: Session, workspace_id: int) -> list[str]:
-    year = extract("year", PlannedEntry.due_date)
-    month = extract("month", PlannedEntry.due_date)
-    rows = db.execute(
-        select(year, month).where(PlannedEntry.workspace_id == workspace_id).group_by(year, month)
+    """Meses com lançamentos ou com transações do extrato."""
+    found: set[str] = set()
+    for column, where in (
+        (PlannedEntry.due_date, PlannedEntry.workspace_id == workspace_id),
+        (Transaction.date, Transaction.workspace_id == workspace_id),
+    ):
+        year, month = extract("year", column), extract("month", column)
+        rows = db.execute(select(year, month).where(where).group_by(year, month))
+        found.update(f"{int(y):04d}-{int(m):02d}" for y, m in rows)
+    return sorted(found)
+
+
+SALARY_CATEGORY = "Salário"  # categoria padrão das receitas (app/services/categories.py)
+
+
+def _loose_transactions(
+    db: Session, workspace_id: int, salaries: list[SalarySetting], month: str | None = None
+) -> list[tuple[dt.date, Decimal]]:
+    """Data e valor das transações do extrato que entram no mês como avulsas.
+
+    Ficam de fora as ligadas a um lançamento (contam pelo lançamento, que fica pago com o
+    valor delas) e o depósito do salário (categoria Salário) nos meses com salário fixo,
+    que já soma o salário."""
+    salary_category = (
+        select(Category.id)
+        .where(
+            Category.workspace_id == workspace_id,
+            Category.kind == CategoryKind.INCOME,
+            func.lower(Category.name) == SALARY_CATEGORY.lower(),
+        )
+        .scalar_subquery()
     )
-    return sorted(f"{int(y):04d}-{int(m):02d}" for y, m in rows)
+    query = select(
+        Transaction.date,
+        Transaction.amount,
+        (Transaction.category_id == salary_category).label("is_salary"),
+    ).where(Transaction.workspace_id == workspace_id, Transaction.planned_entry_id.is_(None))
+    if month:
+        query = query.where(Transaction.date.between(*month_bounds(month)))
+    return [
+        (date, amount)
+        for date, amount, is_salary in db.execute(query)
+        if not (is_salary and amount > 0 and _salary_amount(salaries, month_of(date)) > 0)
+    ]
+
+
+def _statement_totals(
+    db: Session, workspace_id: int, salaries: list[SalarySetting], month: str
+) -> tuple[Decimal, Decimal, int]:
+    """Receitas e gastos avulsos do extrato no mês (gastos em valor positivo) e quantos são."""
+    loose = _loose_transactions(db, workspace_id, salaries, month)
+    income = sum((amount for _, amount in loose if amount > 0), ZERO)
+    spent = -sum((amount for _, amount in loose if amount < 0), ZERO)
+    return income, spent, len(loose)
 
 
 def first_day(month: str) -> dt.date:
@@ -319,7 +368,10 @@ def summary(db: Session, workspace_id: int, month: str) -> PlanningSummary:
     salaries = _salary_settings(db, workspace_id)
     salary = _salary_amount(salaries, month)
 
-    total_income = salary
+    statement_income, statement_expenses, statement_count = _statement_totals(
+        db, workspace_id, salaries, month
+    )
+    extra_income = ZERO
     expenses_total = ZERO
     expenses_expected = ZERO
     expenses_pending = ZERO
@@ -329,7 +381,7 @@ def summary(db: Session, workspace_id: int, month: str) -> PlanningSummary:
 
     for entry in of_month:
         if entry.kind == PlannedKind.INCOME:
-            total_income += effective_amount(entry)
+            extra_income += effective_amount(entry)
         elif entry.kind == PlannedKind.EXPENSE:
             expenses_total += effective_amount(entry)
             expenses_expected += entry.expected_amount
@@ -340,6 +392,10 @@ def summary(db: Session, workspace_id: int, month: str) -> PlanningSummary:
             receivables.append(entry)
             by_person[entry.person or "Outro"] += entry.expected_amount
 
+    # o extrato já aconteceu: o gasto avulso conta como despesa paga e prevista
+    total_income = salary + extra_income + statement_income
+    expenses_total += statement_expenses
+    expenses_expected += statement_expenses
     receivables_total = sum((r.expected_amount for r in receivables), ZERO)
     total_with_receivables = total_income + receivables_total
     expenses.sort(key=lambda e: (-effective_amount(e), e.id))
@@ -349,6 +405,10 @@ def summary(db: Session, workspace_id: int, month: str) -> PlanningSummary:
         available_months=_available_months(db, workspace_id),
         salary=salary,
         salary_by_member=_salary_by_member(db, salaries, month),
+        extra_income=extra_income,
+        statement_income=statement_income,
+        statement_expenses=statement_expenses,
+        statement_count=statement_count,
         total_income=total_income,
         receivables_total=receivables_total,
         total_with_receivables=total_with_receivables,
@@ -371,7 +431,7 @@ def summary(db: Session, workspace_id: int, month: str) -> PlanningSummary:
 def _balance_evolution(
     db: Session, workspace_id: int, salaries: list[SalarySetting]
 ) -> list[MonthBalance]:
-    """Saldo (salário + entradas - despesas) de cada mês com lançamentos."""
+    """Saldo (salário + entradas - despesas, com o extrato avulso) de cada mês com movimento."""
     balances: dict[str, Decimal] = defaultdict(lambda: ZERO)
     query = _base_query(workspace_id).where(
         PlannedEntry.kind.in_([PlannedKind.INCOME, PlannedKind.EXPENSE])
@@ -379,6 +439,8 @@ def _balance_evolution(
     for entry in db.scalars(query):
         sign = 1 if entry.kind == PlannedKind.INCOME else -1
         balances[month_of(entry.due_date)] += sign * effective_amount(entry)
+    for date, amount in _loose_transactions(db, workspace_id, salaries):
+        balances[month_of(date)] += amount
     return [
         MonthBalance(month=m, balance=balances[m] + _salary_amount(salaries, m))
         for m in sorted(balances)

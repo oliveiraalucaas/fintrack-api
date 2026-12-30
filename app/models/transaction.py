@@ -20,6 +20,13 @@ class Transaction(TimestampMixin, Base):
         CheckConstraint("amount <> 0", name="amount_not_zero"),
         Index("ix_transactions_workspace_id_date", "workspace_id", "date"),
         # Deduplicação da importação: a mesma linha de extrato não entra duas vezes na conta.
+        # um lançamento do mês é pago por uma transação só (senão contaria duas vezes)
+        Index(
+            "uq_transactions_planned_entry_id",
+            "planned_entry_id",
+            unique=True,
+            postgresql_where=text("planned_entry_id IS NOT NULL"),
+        ),
         Index(
             "uq_transactions_account_id_fingerprint",
             "account_id",
@@ -49,6 +56,11 @@ class Transaction(TimestampMixin, Base):
         ForeignKey("statement_imports.id", ondelete="SET NULL"), index=True
     )
     fingerprint: Mapped[str | None] = mapped_column(String(64))
+    # Lançamento do mês que esta transação pagou. Ligada, ela não soma de novo no mês;
+    # solta, entra no resumo do mês como gasto ou receita avulsa.
+    planned_entry_id: Mapped[int | None] = mapped_column(
+        ForeignKey("planned_entries.id", ondelete="SET NULL")
+    )
     categorized_by: Mapped[CategorizedBy | None] = mapped_column(
         Enum(
             CategorizedBy,
