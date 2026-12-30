@@ -1,6 +1,7 @@
 from datetime import datetime
+from typing import Any
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, SmallInteger, String
+from sqlalchemy import JSON, Boolean, CheckConstraint, DateTime, SmallInteger, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, TimestampMixin
@@ -32,3 +33,5 @@ class User(TimestampMixin, Base):
     # resumo diário pelo WhatsApp (PAUSADO: a API não grava mais; veja services/whatsapp.py)
     notify_whatsapp: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     whatsapp_number: Mapped[str | None] = mapped_column(String(15))
+    # quadros e números do Painel que a pessoa escolheu; None = o padrão
+    dashboard_layout: Mapped[dict[str, Any] | None] = mapped_column(JSON)
