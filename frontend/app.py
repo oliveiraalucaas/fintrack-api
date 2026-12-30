@@ -4,11 +4,13 @@ Rodar: streamlit run frontend/app.py
 A URL da API vem de FINTRACK_API_URL (padrão: a API de produção).
 """
 
+import contextlib
 import datetime as dt
 import hashlib
 import importlib
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -946,67 +948,132 @@ def open_transactions(
     st.switch_page(st.session_state["nav_pages"]["extrato"])
 
 
-def dashboard() -> None:
-    head = st.container(horizontal=True, vertical_alignment="bottom")
-    head.header("Painel")
-    start, end, account_id = period_filters("dash")
-    with head.popover("Baixar relatório", icon=":material/download:"):
-        export_section(start, end, account_id)
-    add_button(head)
-    api = client()
-    params = {"start_date": start, "end_date": end, "account_id": account_id}
-    summary = call(api.get, "/reports/summary", **params)
-    prev_start, prev_end = previous_period(start, end)
-    before = call(
-        api.get,
-        "/reports/summary",
-        start_date=prev_start,
-        end_date=prev_end,
-        account_id=account_id,
-    )
-    months = call(api.get, "/reports/monthly", account_id=account_id)["months"]
-    # só os meses com movimento: os vazios do começo do ano apertavam o gráfico
-    moved = [m for m in months if float(m["income"]) or float(m["expenses"])]
-    trend = moved[-6:]
-    compared = "vs. mês anterior"
-    rate_now, rate_before = summary["savings_rate"], before["savings_rate"]
-    rate_delta = (
-        f"{rate_now - rate_before:+.1f} p.p.".replace(".", ",", 1)
-        if rate_now is not None and rate_before is not None
-        else None
-    )
-    metric_grid(
-        "dash",
-        [
-            ("Receitas", brl_whole(summary["income"]), None),
-            ("Despesas", brl_whole(summary["expenses"]), None),
-            ("Saldo", brl_whole(summary["net"]), None),
-            ("Taxa de poupança", percent(summary["savings_rate"]), None),
-        ],
-        per_row=4,
-        extras={
-            "Receitas": {
-                "delta": money_change(summary["income"], before["income"]),
-                "delta_description": compared,
-                "chart_data": [float(m["income"]) for m in trend],
-            },
-            "Despesas": {
-                "delta": money_change(summary["expenses"], before["expenses"]),
-                "delta_color": "inverse",  # gastar mais é ruim: fica vermelho
-                "delta_description": compared,
-                "chart_data": [abs(float(m["expenses"])) for m in trend],
-            },
-            "Saldo": {
-                "delta": money_change(summary["net"], before["net"]),
-                "delta_description": compared,
-                "chart_data": [float(m["net"]) for m in trend],
-            },
-            "Taxa de poupança": {"delta": rate_delta, "delta_description": compared},
-        },
-    )
+DASH_CARDS = {
+    "categories": "Despesas por categoria",
+    "monthly": "Receitas e despesas",
+    "budgets": "Metas do mês",
+    "top_expenses": "Maiores despesas",
+}
+DASH_METRICS = {
+    "income": "Receitas",
+    "expenses": "Despesas",
+    "net": "Saldo",
+    "savings_rate": "Taxa de poupança",
+}
+DASH_DEFAULT = {"cards": list(DASH_CARDS), "metrics": list(DASH_METRICS)}
+DASH_MAX_METRICS = 6
 
-    left, right = st.columns(2, gap="medium")
-    with left, st.card("Despesas por categoria", icon=":material/donut_small:") as card:
+
+def known_layout(layout: dict[str, Any]) -> dict[str, list[str]]:
+    """Só o que esta versão da tela sabe desenhar, sem repetir; sem número, o padrão."""
+    cards = [c for c in dict.fromkeys(layout.get("cards") or []) if c in DASH_CARDS]
+    metrics = [m for m in dict.fromkeys(layout.get("metrics") or []) if m in DASH_METRICS]
+    return {"cards": cards, "metrics": metrics or list(DASH_DEFAULT["metrics"])}
+
+
+def dashboard_layout() -> dict[str, list[str]]:
+    """O layout do Painel desta pessoa, buscado uma vez por sessão. Na demo, que é pública,
+    a escolha fica só nesta visita."""
+    if "dash_layout" not in st.session_state:
+        layout: dict[str, Any] = DASH_DEFAULT
+        if not is_demo():
+            # sem o layout salvo, o padrão: o Painel não pode deixar de abrir
+            with contextlib.suppress(ApiError):
+                layout = client().get("/users/me/dashboard")
+        st.session_state["dash_layout"] = known_layout(layout)
+    return dict(st.session_state["dash_layout"])
+
+
+def save_dashboard_layout(layout: dict[str, list[str]] | None) -> bool:
+    """Guarda (ou, com None, volta ao padrão). Devolve se deu certo."""
+    if is_demo():
+        st.session_state["dash_layout"] = known_layout(layout or DASH_DEFAULT)
+        st.session_state["notice"] = "Na conta demo, o Painel personalizado vale só nesta visita."
+        return True
+    try:
+        saved = (
+            client().put("/users/me/dashboard", layout)
+            if layout is not None
+            else client().delete("/users/me/dashboard")
+        )
+    except ApiError as exc:
+        st.error(f"Não deu para salvar o Painel: {exc.detail}")
+        return False
+    st.session_state["dash_layout"] = known_layout(saved)
+    return True
+
+
+def move_card(index: int, step: int) -> None:
+    order = st.session_state["dash-order"]
+    other = index + step
+    if 0 <= other < len(order):
+        order[index], order[other] = order[other], order[index]
+
+
+def customize_button() -> None:
+    if st.button("Personalizar", icon=":material/dashboard_customize:", key="dash-customize"):
+        layout = dashboard_layout()
+        hidden = [c for c in DASH_CARDS if c not in layout["cards"]]
+        st.session_state["dash-order"] = layout["cards"] + hidden
+        for card in DASH_CARDS:
+            st.session_state[f"dash-show-{card}"] = card in layout["cards"]
+        st.session_state["dash-metrics"] = layout["metrics"]
+        customize_dialog()
+
+
+@st.dialog("Personalizar o Painel", width="medium")
+def customize_dialog() -> None:
+    st.caption("A escolha fica na sua conta: vale no computador e no celular.")
+    chosen = st.pills(
+        f"Números do topo (até {DASH_MAX_METRICS})",
+        list(DASH_METRICS),
+        selection_mode="multi",
+        format_func=DASH_METRICS.__getitem__,
+        key="dash-metrics",
+    )
+    st.markdown("**Quadros**")
+    st.caption("Marque os que quer ver e use as setas para mudar a ordem.")
+    order: list[str] = st.session_state["dash-order"]
+    for index, card in enumerate(order):
+        # na mesma linha, mesmo no celular: o nome à esquerda e as setas juntas à direita
+        row = st.container(horizontal=True, vertical_alignment="center", gap="small", wrap=False)
+        row.checkbox(DASH_CARDS[card], key=f"dash-show-{card}", width="stretch")
+        row.button(
+            "",
+            icon=":material/arrow_upward:",
+            key=f"dash-up-{card}",
+            help=f"Subir {DASH_CARDS[card]}",
+            disabled=index == 0,
+            on_click=move_card,
+            args=(index, -1),
+        )
+        row.button(
+            "",
+            icon=":material/arrow_downward:",
+            key=f"dash-down-{card}",
+            help=f"Descer {DASH_CARDS[card]}",
+            disabled=index == len(order) - 1,
+            on_click=move_card,
+            args=(index, 1),
+        )
+    save, reset = st.columns(2)
+    if save.button("Salvar", type="primary", icon=":material/check:", width="stretch"):
+        metrics = [m for m in DASH_METRICS if m in (chosen or [])]
+        if not metrics:
+            st.error("Escolha pelo menos um número para o topo.")
+        elif len(metrics) > DASH_MAX_METRICS:
+            st.error(f"Escolha no máximo {DASH_MAX_METRICS} números para o topo.")
+        else:
+            cards = [c for c in order if st.session_state.get(f"dash-show-{c}")]
+            if save_dashboard_layout({"cards": cards, "metrics": metrics}):
+                st.rerun()
+    restore = reset.button("Restaurar padrão", icon=":material/restart_alt:", width="stretch")
+    if restore and save_dashboard_layout(None):
+        st.rerun()
+
+
+def categories_card(api: Any, params: dict[str, Any]) -> None:
+    with st.card("Despesas por categoria", icon=":material/donut_small:") as card:
         if card.header_extras.button(
             "Ver despesas", icon=":material/list:", key="see-expenses", type="tertiary"
         ):
@@ -1039,7 +1106,10 @@ def dashboard() -> None:
                 name = spec["dataset"]["source"]["categoria"].iloc[index]
                 open_transactions(ids.get(name), uncategorized=ids.get(name) is None)
             st.caption("Clique numa barra para ver as transações da categoria.")
-    with right, st.card("Receitas e despesas por mês", icon=":material/bar_chart:"):
+
+
+def monthly_card(moved: list[dict[str, Any]]) -> None:
+    with st.card("Receitas e despesas por mês", icon=":material/bar_chart:"):
         if not moved:
             st.caption("Nenhuma movimentação nos últimos 12 meses.")
         else:
@@ -1059,8 +1129,9 @@ def dashboard() -> None:
                 f"a {frame['mes'].iloc[-1]}",
             )
 
-    left, right = st.columns(2, gap="medium")
-    with left, st.card("Metas do mês", icon=":material/flag:") as card:
+
+def dashboard_budgets_card(api: Any, start: dt.date) -> None:
+    with st.card("Metas do mês", icon=":material/flag:") as card:
         budgets = call(api.get, "/budgets/status", month=start.strftime("%Y-%m"))["budgets"]
         if can_edit():
             with card.header_extras.popover("Metas", icon=":material/tune:"):
@@ -1108,7 +1179,10 @@ def dashboard() -> None:
             if (index := charts.selected_index(event)) is not None and index < len(budgets):
                 open_transactions(budgets[index]["category_id"])
             st.caption("Clique numa meta para ver o que entrou nela.")
-    with right, st.card("Maiores despesas", icon=":material/receipt_long:") as card:
+
+
+def top_expenses_card(api: Any, params: dict[str, Any]) -> None:
+    with st.card("Maiores despesas", icon=":material/receipt_long:") as card:
         if card.header_extras.button(
             "Ver todas", icon=":material/list:", key="see-top", type="tertiary"
         ):
@@ -1134,6 +1208,90 @@ def dashboard() -> None:
                 hide_index=True,
                 alt="As maiores despesas do período",
             )
+
+
+def dashboard() -> None:
+    head = st.container(horizontal=True, vertical_alignment="bottom")
+    head.header("Painel")
+    start, end, account_id = period_filters("dash")
+    with head.popover("Baixar relatório", icon=":material/download:"):
+        export_section(start, end, account_id)
+    with head:
+        customize_button()
+    add_button(head)
+    api = client()
+    params = {"start_date": start, "end_date": end, "account_id": account_id}
+    summary = call(api.get, "/reports/summary", **params)
+    prev_start, prev_end = previous_period(start, end)
+    before = call(
+        api.get,
+        "/reports/summary",
+        start_date=prev_start,
+        end_date=prev_end,
+        account_id=account_id,
+    )
+    months = call(api.get, "/reports/monthly", account_id=account_id)["months"]
+    # só os meses com movimento: os vazios do começo do ano apertavam o gráfico
+    moved = [m for m in months if float(m["income"]) or float(m["expenses"])]
+    trend = moved[-6:]
+    compared = "vs. mês anterior"
+    rate_now, rate_before = summary["savings_rate"], before["savings_rate"]
+    rate_delta = (
+        f"{rate_now - rate_before:+.1f} p.p.".replace(".", ",", 1)
+        if rate_now is not None and rate_before is not None
+        else None
+    )
+    metric_values: dict[str, tuple[str, str | None]] = {
+        "income": (brl_whole(summary["income"]), "Entradas do Extrato no período"),
+        "expenses": (brl_whole(summary["expenses"]), "Saídas do Extrato no período"),
+        "net": (brl_whole(summary["net"]), "Receitas - despesas do Extrato"),
+        "savings_rate": (percent(summary["savings_rate"]), "Quanto da receita sobrou"),
+    }
+    extras: dict[str, dict[str, Any]] = {
+        "Receitas": {
+            "delta": money_change(summary["income"], before["income"]),
+            "delta_description": compared,
+            "chart_data": [float(m["income"]) for m in trend],
+        },
+        "Despesas": {
+            "delta": money_change(summary["expenses"], before["expenses"]),
+            "delta_color": "inverse",  # gastar mais é ruim: fica vermelho
+            "delta_description": compared,
+            "chart_data": [abs(float(m["expenses"])) for m in trend],
+        },
+        "Saldo": {
+            "delta": money_change(summary["net"], before["net"]),
+            "delta_description": compared,
+            "chart_data": [float(m["net"]) for m in trend],
+        },
+        "Taxa de poupança": {"delta": rate_delta, "delta_description": compared},
+    }
+    layout = dashboard_layout()
+    metric_grid(
+        "dash",
+        [(DASH_METRICS[m], *metric_values[m]) for m in layout["metrics"] if m in metric_values],
+        per_row=min(4, len(layout["metrics"])) or 1,
+        extras=extras,
+    )
+    builders: dict[str, Callable[[], None]] = {
+        "categories": lambda: categories_card(api, params),
+        "monthly": lambda: monthly_card(moved),
+        "budgets": lambda: dashboard_budgets_card(api, start),
+        "top_expenses": lambda: top_expenses_card(api, params),
+    }
+    shown = [builders[c] for c in layout["cards"] if c in builders]
+    if not shown:
+        st.caption("Nenhum quadro escolhido. Use **Personalizar** para escolher o que ver aqui.")
+    for pair in range(0, len(shown), 2):
+        row = shown[pair : pair + 2]
+        if len(row) == 1:  # o último, sozinho, usa a largura toda
+            row[0]()
+            continue
+        left, right = st.columns(2, gap="medium")
+        with left:
+            row[0]()
+        with right:
+            row[1]()
 
 
 TRANSACTION_SECTIONS = {
