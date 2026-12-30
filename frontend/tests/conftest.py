@@ -102,6 +102,7 @@ ROUTES: dict[tuple[str, str], Any] = {
         "total": 1,
     },
     ("GET", "/imports"): [],
+    ("GET", "/planning/matches"): [],
     ("GET", "/planning/imports"): [],
     ("GET", "/rules/suggestions"): [
         {
