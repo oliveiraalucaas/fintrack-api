@@ -198,17 +198,12 @@ def end_session() -> None:
     session_cookie.forget()
 
 
-def restore_session() -> None:
+def restore_session(token: str) -> None:
     """Numa sessão nova (a página foi recarregada), entra de novo com o token do cookie.
 
-    Roda uma vez por sessão. O token é conferido na API: vencido ou revogado, o cookie é
-    apagado e a pessoa vê o login."""
-    if st.session_state.get("token") or st.session_state.get("_cookie_checked"):
-        return
-    st.session_state["_cookie_checked"] = True
-    token = session_cookie.saved_token()
-    # quem acabou de sair ainda vê o cookie antigo até a página recarregar
-    if not token or token == st.session_state.get("_cookie_ignored"):
+    O navegador manda o token uma vez por carregamento. Ele é conferido na API: vencido ou
+    revogado, o cookie é apagado e a pessoa vê o login."""
+    if st.session_state.get("token"):
         return
     try:
         user = FinTrackClient(token).get("/users/me")
@@ -2976,14 +2971,12 @@ def main() -> None:
     st.logo(logo_svg(theme_color("primaryColor"), theme_color("textColor")), size="large")
     if token := st.query_params.get("convite"):
         st.session_state["invite_token"] = token  # guardado até entrar e aceitar
-    session_cookie.note_forget()  # quem acabou de sair não entra de novo com o cookie
-    restore_session()
-    session_cookie.note_forget()  # o cookie pode ter vencido
     google_session()
-    if st.session_state.get("token"):
-        session_cookie.remember(st.session_state["token"])
-    else:
-        session_cookie.erase()
+    # grava, apaga ou (na tela de login) lê o cookie que mantém o login ao recarregar
+    if saved := session_cookie.sync(st.session_state.get("token")):
+        restore_session(saved)
+        st.rerun()  # entra direto, ou apaga o cookie se o token não valia mais
+    if not st.session_state.get("token"):
         # Os endereços das páginas também existem deslogado (mostrando o login):
         # um link para /planejamento abre o login e, depois de entrar, a página
         # pedida, em vez do aviso "Page not found".
