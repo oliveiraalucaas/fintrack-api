@@ -37,6 +37,15 @@ def test_seed_creates_categorized_demo_data(db: Session, client: TestClient) -> 
     categorized = [t for t in txs["items"] if t["category_id"] is not None]
     assert len(categorized) / len(txs["items"]) > 0.9
     assert len(client.get("/budgets", headers=headers).json()) == 5
+    # as faturas pagas pela corrente ficam marcadas como transferência, sem sobrar par
+    marked = [t for t in txs["items"] if t["is_transfer"]]
+    assert len(marked) == 10  # 5 faturas (jul a nov), cada uma com as duas pontas
+    assert {t["description"] for t in marked} == {
+        "Pagamento de fatura - CARTAO NUBANK",
+        "Pagamento recebido",
+    }
+    suggested = client.get("/transactions/transfers/suggestions", headers=headers).json()
+    assert suggested == []
 
 
 def test_seed_is_idempotent_and_supports_reset(db: Session) -> None:

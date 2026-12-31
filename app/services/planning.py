@@ -254,8 +254,8 @@ def _loose_transactions(
     """Data e valor das transações do extrato que entram no mês como avulsas.
 
     Ficam de fora as ligadas a um lançamento (contam pelo lançamento, que fica pago com o
-    valor delas) e o depósito do salário (categoria Salário) nos meses com salário fixo,
-    que já soma o salário."""
+    valor delas), as transferências entre as contas da pessoa e o depósito do salário
+    (categoria Salário) nos meses com salário fixo, que já soma o salário."""
     salary_category = (
         select(Category.id)
         .where(
@@ -269,7 +269,11 @@ def _loose_transactions(
         Transaction.date,
         Transaction.amount,
         (Transaction.category_id == salary_category).label("is_salary"),
-    ).where(Transaction.workspace_id == workspace_id, Transaction.planned_entry_id.is_(None))
+    ).where(
+        Transaction.workspace_id == workspace_id,
+        Transaction.planned_entry_id.is_(None),
+        Transaction.is_transfer.is_(False),  # entre as próprias contas: não muda o mês
+    )
     if month:
         query = query.where(Transaction.date.between(*month_bounds(month)))
     return [

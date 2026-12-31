@@ -1,3 +1,4 @@
+import datetime as dt
 from typing import Annotated
 
 from fastapi import APIRouter, Query, Response, status
@@ -11,8 +12,11 @@ from app.schemas.transaction import (
     TransactionFilters,
     TransactionRead,
     TransactionUpdate,
+    TransferAccept,
+    TransferAccepted,
+    TransferSuggestion,
 )
-from app.services import transactions
+from app.services import transactions, transfers
 
 router = APIRouter(prefix="/transactions", tags=["transactions"])
 
@@ -49,6 +53,26 @@ def recategorize(
     Transações categorizadas à mão nunca são alteradas.
     """
     return transactions.recategorize(db, ws.id, request or RecategorizeRequest())
+
+
+@router.get("/transfers/suggestions", response_model=list[TransferSuggestion])
+def transfer_suggestions(
+    db: DbSession,
+    ws: CurrentWorkspace,
+    start_date: dt.date | None = None,
+    end_date: dt.date | None = None,
+) -> list[TransferSuggestion]:
+    """Pares que parecem dinheiro entre as suas contas: uma saída e uma entrada do mesmo
+    valor, em contas diferentes, com até 5 dias entre elas (ex.: a fatura do cartão paga
+    pela conta corrente, com os dois extratos importados). Basta uma das pontas no período."""
+    return transfers.suggest(db, ws.id, start_date, end_date)
+
+
+@router.post("/transfers", response_model=TransferAccepted)
+def mark_transfers(data: TransferAccept, db: DbSession, ws: EditorWorkspace) -> TransferAccepted:
+    """Marca os pares como transferência: as duas pontas continuam no saldo de cada conta,
+    mas saem das receitas, despesas, metas e do resumo do mês. Tudo ou nada."""
+    return transfers.accept(db, ws.id, data)
 
 
 @router.get("/{transaction_id}", response_model=TransactionRead)

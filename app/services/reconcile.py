@@ -65,6 +65,7 @@ def _candidates(
         select(Transaction).where(
             Transaction.workspace_id == workspace_id,
             Transaction.planned_entry_id.is_(None),
+            Transaction.is_transfer.is_(False),
             Transaction.date.between(start, end),
         )
     )

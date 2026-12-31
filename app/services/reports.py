@@ -71,6 +71,8 @@ def load_frame(
             Transaction.workspace_id == workspace_id,
             Transaction.date >= period.start_date,
             Transaction.date <= period.end_date,
+            # dinheiro entre as próprias contas não é receita nem despesa
+            Transaction.is_transfer.is_(False),
         )
     )
     if account_id is not None:

@@ -39,6 +39,7 @@ from app.schemas.report import (
 from app.services import reports
 
 MAX_TRANSACTION_ROWS = 10_000
+TRANSFER = "Transferência entre contas"
 GREEN = colors.HexColor("#0f766e")
 
 
@@ -82,6 +83,7 @@ def _transactions_frame(
             Category.name,
             Account.name,
             Transaction.amount,
+            Transaction.is_transfer,
         )
         .join(Account, Account.id == Transaction.account_id)
         .outerjoin(Category, Category.id == Transaction.category_id)
@@ -96,8 +98,14 @@ def _transactions_frame(
     if account_id is not None:
         query = query.where(Transaction.account_id == account_id)
     rows = [
-        (date, description, category or reports.UNCATEGORIZED, account, float(amount))
-        for date, description, category, account, amount in db.execute(query)
+        (
+            date,
+            description,
+            TRANSFER if is_transfer else category or reports.UNCATEGORIZED,
+            account,
+            float(amount),
+        )
+        for date, description, category, account, amount, is_transfer in db.execute(query)
     ]
     return pd.DataFrame(rows, columns=["Data", "Descrição", "Categoria", "Conta", "Valor (R$)"])
 

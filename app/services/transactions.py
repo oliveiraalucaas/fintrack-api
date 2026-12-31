@@ -113,6 +113,8 @@ def link_entry(db: Session, workspace_id: int, transaction: Transaction, entry_i
     )
     if entry is None:
         raise InvalidReferenceError("planned_entry_id não corresponde a um lançamento seu")
+    if transaction.is_transfer:
+        raise ConflictError("uma transferência entre as suas contas não paga uma conta do mês")
     if (entry.kind == PlannedKind.EXPENSE) != (transaction.amount < 0):
         raise InvalidReferenceError(
             "uma despesa só pode ser paga por um gasto, e uma entrada só por uma receita"
@@ -134,6 +136,13 @@ def update_transaction(
 ) -> Transaction:
     changes = data.model_dump(exclude_unset=True)
     entry_id = changes.pop("planned_entry_id", ...)
+    transfer = changes.get("is_transfer", transaction.is_transfer)
+    linked = transaction.planned_entry_id if entry_id is ... else entry_id
+    if transfer and linked is not None:
+        raise ConflictError(
+            "uma transferência entre as suas contas não paga uma conta do mês: solte a "
+            "ligação antes"
+        )
     if "account_id" in changes:
         ensure_account(db, workspace_id, changes["account_id"])
     if "category_id" in changes:
