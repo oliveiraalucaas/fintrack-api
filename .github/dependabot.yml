@@ -29,5 +29,10 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    ignore:
+      # a Vercel e o Streamlit Cloud rodam o Python 3.12: a imagem acompanha a produção, e a
+      # troca de versão é decisão à parte (só correções do 3.12 chegam por aqui)
+      - dependency-name: python
+        update-types: [version-update:semver-major, version-update:semver-minor]
     commit-message:
       prefix: "chore(docker)"
