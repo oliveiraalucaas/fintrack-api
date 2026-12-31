@@ -31,7 +31,7 @@ from app.models.workspace import WorkspaceMember
 from app.schemas.account import AccountCreate
 from app.schemas.budget import BudgetCreate
 from app.schemas.planning import PlannedEntryCreate, SalaryUpdate
-from app.schemas.transaction import TransactionCreate
+from app.schemas.transaction import TransactionCreate, TransferAccept, TransferPair
 from app.schemas.user import UserCreate
 from app.services import (
     accounts,
@@ -40,6 +40,7 @@ from app.services import (
     planning,
     reconcile,
     transactions,
+    transfers,
     users,
     workspaces,
 )
@@ -121,7 +122,28 @@ def generate(today: dt.date, seed: int = 42) -> tuple[bytes, bytes]:
             for _ in range(times):
                 if (day := _random_day(rng, month_start, today)) is not None:
                     card.append((day, description, -_amount(rng, low, high)))
+    _pay_card_bills(today, checking, card)
     return _to_csv(checking), _to_csv(card)
+
+
+def _pay_card_bills(
+    today: dt.date,
+    checking: list[tuple[dt.date, str, Decimal]],
+    card: list[tuple[dt.date, str, Decimal]],
+) -> None:
+    """Todo dia 10, a fatura do mês anterior sai da corrente e entra no cartão no dia
+    seguinte: as duas pontas de uma transferência entre as contas."""
+    for month_start in _month_starts(today, MONTHS)[1:]:
+        paid_on = month_start.replace(day=10)
+        if paid_on + dt.timedelta(days=1) > today:
+            continue
+        previous = (month_start - dt.timedelta(days=1)).replace(day=1)
+        total = -sum(
+            (amount for day, _, amount in card if day.replace(day=1) == previous and amount < 0),
+            Decimal(0),
+        )
+        checking.append((paid_on, "Pagamento de fatura - CARTAO NUBANK", -total))
+        card.append((paid_on + dt.timedelta(days=1), "Pagamento recebido", total))
 
 
 def seed(db: Session, today: dt.date, reset: bool = False) -> str:
@@ -147,6 +169,10 @@ def seed(db: Session, today: dt.date, reset: bool = False) -> str:
     checking_csv, card_csv = generate(today)
     imports.import_statement(db, ws_id, user.id, checking.id, "conta-demo.csv", checking_csv)
     imports.import_statement(db, ws_id, user.id, card.id, "cartao-demo.csv", card_csv)
+    # a fatura paga pela corrente é dinheiro entre as contas: não conta como despesa de novo
+    if bills := transfers.suggest(db, ws_id):
+        pairs = [TransferPair(outgoing_id=b.outgoing.id, incoming_id=b.incoming.id) for b in bills]
+        transfers.accept(db, ws_id, TransferAccept(pairs=pairs))
 
     category_ids = {c.name: c.id for c in list_categories(db, ws_id)}
     for name, limit in [

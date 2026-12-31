@@ -1491,8 +1491,71 @@ def budgets_manager() -> None:
             st.rerun()
 
 
+def transfers_section(start: dt.date, end: dt.date) -> None:
+    """Pares que parecem dinheiro entre as contas da pessoa (a fatura do cartão paga pela
+    conta corrente): marcados, saem das receitas e despesas e não contam duas vezes.
+
+    O lugar fica sempre ocupado (vazio quando não há pares), como o das ligações em Meu mês."""
+    box = st.container(key="transfers")
+    if not can_edit():
+        return
+    found = call(
+        client().get, "/transactions/transfers/suggestions", start_date=start, end_date=end
+    )
+    if not found:
+        return
+    names = {a["id"]: a["name"] for a in accounts()}
+
+    def side(t: dict[str, Any]) -> str:
+        day = dt.date.fromisoformat(t["date"]).strftime("%d/%m")
+        return f"{names.get(t['account_id'], '?')} · {day} · {t['description']}"
+
+    with box.container(border=True):
+        st.markdown(f"**{len(found)} par(es) parecem dinheiro entre as suas contas**")
+        st.caption(
+            "O mesmo valor saiu de uma conta e entrou em outra, como a fatura do cartão paga "
+            "pela conta corrente. Marcado como transferência, continua no saldo de cada conta, "
+            "mas sai das receitas e despesas (as compras já estão no cartão)."
+        )
+        frame = pd.DataFrame(
+            {
+                "Marcar": [True] * len(found),
+                "Valor": [brl(abs(float(p["outgoing"]["amount"]))) for p in found],
+                "Saiu de": [side(p["outgoing"]) for p in found],
+                "Entrou em": [side(p["incoming"]) for p in found],
+            }
+        )
+        ids = [(p["outgoing"]["id"], p["incoming"]["id"]) for p in found]
+        edited = st.data_editor(
+            frame,
+            hide_index=True,
+            width="stretch",
+            disabled=[c for c in frame.columns if c != "Marcar"],
+            key="transfers-" + hashlib.sha256(str(ids).encode()).hexdigest()[:12],
+            column_config={
+                "Marcar": st.column_config.CheckboxColumn("Marcar", width="small"),
+                "Valor": st.column_config.TextColumn(width=100),
+                "Saiu de": MEDIUM,
+                "Entrou em": MEDIUM,
+            },
+        )
+        chosen = [ids[i] for i in range(len(found)) if bool(edited["Marcar"].iloc[i])]
+        if st.button(
+            f"Marcar {len(chosen)} como transferência",
+            type="primary",
+            icon=":material/swap_horiz:",
+            disabled=not chosen,
+            key="transfers-accept",
+        ):
+            pairs = [{"outgoing_id": o, "incoming_id": i} for o, i in chosen]
+            call(client().post, "/transactions/transfers", {"pairs": pairs})
+            st.toast(f"{len(chosen)} transferência(s) marcada(s)")
+            st.rerun()
+
+
 def transactions_list() -> None:
     start, end, account_id = period_filters("tx")
+    transfers_section(start, end)
     names = categories()
     search_col, category_col, kind_col, check_col = st.columns(
         [2, 1.4, 1, 1], vertical_alignment="bottom"
@@ -1547,6 +1610,9 @@ def transactions_list() -> None:
     )
     if (authors := author_column(result["items"])) is not None:
         shown["Lançado por"] = authors
+    if frame.get("is_transfer", pd.Series(dtype=bool)).fillna(False).any():
+        # fora das receitas e despesas: a tabela mostra por que não somam
+        shown["Transferência"] = frame["is_transfer"].map({True: "Sim", False: ""})
     if not can_edit():
         table(shown)
         return
@@ -1626,6 +1692,12 @@ def transaction_fix_section(
                 format_func=account_names.__getitem__,
             )
             notes = st.text_area("Observações", value=tx.get("notes") or "", height=68)
+            transfer = st.checkbox(
+                "Transferência entre as minhas contas",
+                value=bool(tx.get("is_transfer")),
+                help="Ex.: a fatura do cartão paga pela conta corrente, ou guardar na poupança. "
+                "Continua no saldo da conta, mas não conta como receita nem despesa.",
+            )
             linked = tx.get("planned_entry_id")
             link_options = [None, *payable]
             link = st.selectbox(
@@ -1640,6 +1712,11 @@ def transaction_fix_section(
         if saved:
             if not description.strip():
                 st.error("A descrição não pode ficar vazia.")
+            elif transfer and link is not None:
+                st.error(
+                    "Uma transferência entre as suas contas não paga uma conta do mês: escolha "
+                    'Nenhuma em "Pagou qual conta do mês?".'
+                )
             elif changes := formatting.transaction_changes(
                 tx,
                 account_id=account,
@@ -1649,6 +1726,7 @@ def transaction_fix_section(
                 income=kind == "Receita",
                 notes=notes,
                 planned_entry_id=link,
+                is_transfer=transfer,
             ):
                 call(client().patch, f"/transactions/{target}", changes)
                 keep_choice("tx-fix", target)
@@ -1827,6 +1905,16 @@ def import_followup(result: dict[str, Any]) -> None:
             )
             if hint.button("Revisar em Meu mês", key="import-matches"):
                 st.switch_page(st.session_state["nav_pages"]["meu-mes"])
+        start, end = selected_period()
+        if moved := call(
+            client().get, "/transactions/transfers/suggestions", start_date=start, end_date=end
+        ):
+            st.info(
+                f"{len(moved)} par(es) parecem dinheiro entre as suas contas, como a fatura do "
+                "cartão paga pela conta corrente. Marque em Extrato > Transações para não "
+                "contar duas vezes.",
+                icon=":material/swap_horiz:",
+            )
         pending = import_uncategorized(result["id"], result["account_id"])
         if not pending:
             st.success(

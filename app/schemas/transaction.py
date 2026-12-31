@@ -43,10 +43,17 @@ class TransactionUpdate(BaseModel):
             "da transação; `null` solta, e o lançamento continua como está."
         ),
     )
+    is_transfer: bool | None = Field(
+        None,
+        description=(
+            "true: dinheiro entre as suas contas (fatura do cartão paga pela conta corrente, "
+            "guardar na poupança). Fica fora das receitas, despesas, metas e do mês"
+        ),
+    )
 
     @model_validator(mode="after")
     def _validate(self) -> Self:
-        for field in ("account_id", "date", "description", "amount"):
+        for field in ("account_id", "date", "description", "amount", "is_transfer"):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field} não pode ser nulo")
         if self.amount is not None and self.amount == 0:
@@ -67,6 +74,9 @@ class TransactionRead(BaseModel):
     import_id: int | None
     planned_entry_id: int | None = Field(
         description="Lançamento do mês que ela pagou; ligada, não soma de novo no resumo do mês"
+    )
+    is_transfer: bool = Field(
+        description="Entre as suas contas: conta no saldo da conta, não como receita ou despesa"
     )
     categorized_by: CategorizedBy | None = Field(
         description="manual: escolhida pelo usuário; rule: aplicada por uma regra"
@@ -115,3 +125,34 @@ class RecategorizeRequest(BaseModel):
 class RecategorizeResult(BaseModel):
     examined: int
     updated: int
+
+
+class TransferSide(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    account_id: int
+    date: dt.date
+    description: str
+    amount: Money
+
+
+class TransferSuggestion(BaseModel):
+    """Uma saída de uma conta e uma entrada do mesmo valor em outra, em datas próximas."""
+
+    outgoing: TransferSide
+    incoming: TransferSide
+    days_apart: int
+
+
+class TransferPair(BaseModel):
+    outgoing_id: int
+    incoming_id: int
+
+
+class TransferAccept(BaseModel):
+    pairs: list[TransferPair] = Field(min_length=1, max_length=500)
+
+
+class TransferAccepted(BaseModel):
+    marked: int = Field(description="Quantas transações passaram a ser transferência")

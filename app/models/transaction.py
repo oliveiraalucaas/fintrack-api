@@ -2,7 +2,18 @@ import datetime as dt
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from sqlalchemy import CheckConstraint, Date, Enum, ForeignKey, Index, Numeric, String, Text, text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Date,
+    Enum,
+    ForeignKey,
+    Index,
+    Numeric,
+    String,
+    Text,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin
@@ -61,6 +72,9 @@ class Transaction(TimestampMixin, Base):
     planned_entry_id: Mapped[int | None] = mapped_column(
         ForeignKey("planned_entries.id", ondelete="SET NULL")
     )
+    # dinheiro passando entre as contas da pessoa (ex.: a fatura do cartão paga pela conta
+    # corrente): muda o saldo de cada conta, mas não é receita nem despesa
+    is_transfer: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     categorized_by: Mapped[CategorizedBy | None] = mapped_column(
         Enum(
             CategorizedBy,

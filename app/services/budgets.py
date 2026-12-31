@@ -90,6 +90,7 @@ def status_report(db: Session, workspace_id: int, month: str) -> BudgetStatusRep
         .where(
             Transaction.workspace_id == workspace_id,
             Transaction.amount < 0,
+            Transaction.is_transfer.is_(False),
             Transaction.date >= start,
             Transaction.date <= end,
         )
