@@ -15,7 +15,7 @@ from app.models.enums import PlannedKind
 from app.models.planned_entry import PlannedEntry
 from app.models.transaction import Transaction
 from app.schemas.planning import MatchSuggestion
-from app.services import planning, transactions
+from app.services import planning, transactions, transfers
 from app.services.budgets import month_bounds
 from app.services.categorization import normalize
 from app.services.errors import DomainError
@@ -119,6 +119,7 @@ def suggest(db: Session, workspace_id: int, month: str) -> list[MatchSuggestion]
                 entry_description=entry.description,
                 entry_amount=planning.effective_amount(entry),
                 reason=reason,
+                card_bill=transfers.is_card_bill(db, workspace_id, transaction, entry),
             )
         )
     suggestions.sort(key=lambda s: (s.transaction_date, s.transaction_id))

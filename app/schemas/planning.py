@@ -266,6 +266,11 @@ class MatchSuggestion(BaseModel):
     entry_description: str
     entry_amount: Money = Field(description="Valor real do lançamento, ou o previsto")
     reason: str = Field(description="Por que o par foi sugerido")
+    card_bill: bool = Field(
+        default=False,
+        description="A transação parece a fatura de um cartão cujas compras já estão no "
+        "sistema: ligar faria as compras contarem duas vezes",
+    )
 
 
 class MatchPair(BaseModel):

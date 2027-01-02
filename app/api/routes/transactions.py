@@ -6,6 +6,7 @@ from fastapi import APIRouter, Query, Response, status
 from app.api.deps import CurrentWorkspace, DbSession, EditorWorkspace
 from app.schemas.common import Page
 from app.schemas.transaction import (
+    BillWarning,
     RecategorizeRequest,
     RecategorizeResult,
     TransactionCreate,
@@ -73,6 +74,26 @@ def mark_transfers(data: TransferAccept, db: DbSession, ws: EditorWorkspace) -> 
     """Marca os pares como transferência: as duas pontas continuam no saldo de cada conta,
     mas saem das receitas, despesas, metas e do resumo do mês. Tudo ou nada."""
     return transfers.accept(db, ws.id, data)
+
+
+@router.get("/transfers/bill-warnings", response_model=list[BillWarning])
+def bill_warnings(
+    db: DbSession,
+    ws: CurrentWorkspace,
+    start_date: dt.date | None = None,
+    end_date: dt.date | None = None,
+) -> list[BillWarning]:
+    """Faturas de cartão ligadas a uma conta do mês com as compras do cartão já no sistema:
+    as compras contam duas vezes (no cartão e na conta paga)."""
+    return transfers.bill_warnings(db, ws.id, start_date, end_date)
+
+
+@router.post("/{transaction_id}/bill-as-transfer", response_model=TransferAccepted)
+def bill_as_transfer(transaction_id: int, db: DbSession, ws: EditorWorkspace) -> TransferAccepted:
+    """Corrige uma fatura ligada: exclui a conta do mês que ela pagava, marca o pagamento
+    como transferência e também o crédito no cartão, se ele já veio no extrato."""
+    payment = transactions.get_owned(db, ws.id, transaction_id)
+    return transfers.bill_as_transfer(db, ws.id, payment)
 
 
 @router.get("/{transaction_id}", response_model=TransactionRead)
