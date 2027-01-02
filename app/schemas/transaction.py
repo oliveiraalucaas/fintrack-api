@@ -145,6 +145,15 @@ class TransferSuggestion(BaseModel):
     days_apart: int
 
 
+class BillWarning(BaseModel):
+    """Fatura de cartão paga por uma conta do mês: as compras do cartão contam duas vezes."""
+
+    transaction: TransferSide
+    entry_id: int
+    entry_description: str
+    card_purchases: Money = Field(description="Compras nos cartões no ciclo da fatura")
+
+
 class TransferPair(BaseModel):
     outgoing_id: int
     incoming_id: int

@@ -1553,9 +1553,47 @@ def transfers_section(start: dt.date, end: dt.date) -> None:
             st.rerun()
 
 
+def bill_warnings_section(start: dt.date, end: dt.date, key: str) -> None:
+    """Fatura do cartão ligada a uma conta do mês, com as compras do cartão já importadas:
+    as compras contam duas vezes. O aviso explica e oferece a correção em um clique.
+
+    O lugar fica sempre ocupado (vazio sem aviso), para a página não pular."""
+    box = st.container(key=f"{key}-bills")
+    if not can_edit():
+        return
+    found = call(
+        client().get, "/transactions/transfers/bill-warnings", start_date=start, end_date=end
+    )
+    for warning in found:
+        payment = warning["transaction"]
+        day = dt.date.fromisoformat(payment["date"]).strftime("%d/%m")
+        with box:
+            st.warning(
+                f"O pagamento de {brl(abs(float(payment['amount'])))} em {day} "
+                f'("{payment["description"]}") está ligado à conta '
+                f"**{warning['entry_description']}** de Meu mês, e as compras do cartão "
+                f"({brl(warning['card_purchases'])} no ciclo) "
+                "já estão no sistema. Assim, o mesmo gasto conta duas vezes.\n\n"
+                "A correção exclui essa conta só deste mês e marca o pagamento (e o crédito no "
+                "cartão, se já veio) como transferência entre as suas contas. Nos próximos meses, "
+                "não planeje a fatura: as compras do cartão já contam.",
+                icon=":material/warning:",
+                title="Fatura do cartão contando duas vezes",
+            )
+            if st.button(
+                "Corrigir: marcar como transferência",
+                icon=":material/swap_horiz:",
+                key=f"{key}-bill-fix-{payment['id']}",
+            ):
+                call(client().post, f"/transactions/{payment['id']}/bill-as-transfer")
+                st.toast("Fatura corrigida: agora ela é uma transferência")
+                st.rerun()
+
+
 def transactions_list() -> None:
     start, end, account_id = period_filters("tx")
     transfers_section(start, end)
+    bill_warnings_section(start, end, "tx")
     names = categories()
     search_col, category_col, kind_col, check_col = st.columns(
         [2, 1.4, 1, 1], vertical_alignment="bottom"
@@ -2266,6 +2304,9 @@ def planning_page() -> None:
     )
 
     salary_section(month)
+    first = dt.date.fromisoformat(f"{month}-01")
+    last = (first + dt.timedelta(days=32)).replace(day=1) - dt.timedelta(days=1)
+    bill_warnings_section(first, last, "plan")
     matches_section(month)
 
     # todos os lançamentos do mês, pagos ou não: as entradas e a correção usam esta lista
@@ -2311,9 +2352,18 @@ def matches_section(month: str) -> None:
             "duas vezes. O que não for ligado continua como gasto avulso."
         )
         # o que importa primeiro, para caber na tela do celular: qual conta e quanto
+        bills = [m["entry_description"] for m in found if m.get("card_bill")]
+        if bills:
+            st.caption(
+                ":material/warning: "
+                + ", ".join(f"**{b}**" for b in bills)
+                + " parece a fatura do cartão, e as compras do cartão já estão no sistema: "
+                "ligar faria o mesmo gasto contar duas vezes. Ficou desmarcado; no Extrato, "
+                "marque o pagamento como transferência."
+            )
         frame = pd.DataFrame(
             {
-                "Ligar": [True] * len(found),
+                "Ligar": [not m.get("card_bill") for m in found],
                 "Conta do mês": [m["entry_description"] for m in found],
                 "Valor": [brl(abs(float(m["transaction_amount"]))) for m in found],
                 "Do extrato": [

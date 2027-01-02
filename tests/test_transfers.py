@@ -232,3 +232,125 @@ def test_export_labels_transfers(
     sheets = pd.read_excel(io.BytesIO(response.content), sheet_name=None)
     frame = next(f for f in sheets.values() if "Conta" in f.columns)
     assert set(frame["Categoria"]) == {TRANSFER}
+
+
+# ---------- aviso da fatura ligada a uma conta do mês ----------
+
+
+def warnings(client: TestClient, headers: Headers, **params: Any) -> Any:
+    response = client.get("/transactions/transfers/bill-warnings", params=params, headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def linked_payment(
+    client: TestClient,
+    headers: Headers,
+    account_id: int,
+    entry: str = "Fatura cartão",
+    description: str = "Pagamento fatura",
+) -> tuple[Any, Any]:
+    """A conta do mês paga pelo gasto da corrente (o que gera a contagem dupla)."""
+    planned = create(client, headers, description=entry, expected_amount="1500")["entries"][0]
+    paid = transaction(
+        client, headers, account_id, "-1500", description=description, date="2026-12-10"
+    )
+    response = client.patch(
+        f"/transactions/{paid['id']}", json={"planned_entry_id": planned["id"]}, headers=headers
+    )
+    assert response.status_code == 200, response.text
+    return paid, planned
+
+
+def test_linked_card_bill_warns_and_is_fixed(
+    client: TestClient, auth_headers: Headers, account_id: int, card_id: int
+) -> None:
+    transaction(client, auth_headers, card_id, "-1000", date="2026-11-20")
+    transaction(client, auth_headers, card_id, "-500", date="2026-12-02")
+    paid, planned = linked_payment(client, auth_headers, account_id)
+    credit = transaction(
+        client, auth_headers, card_id, "1500", description="Pagamento recebido", date="2026-12-11"
+    )
+    before = summary(client, auth_headers, "2026-12")["expenses_total"]
+
+    [warning] = warnings(client, auth_headers, start_date="2026-12-01", end_date="2026-12-31")
+    assert warning["transaction"]["id"] == paid["id"]
+    assert warning["entry_id"] == planned["id"]
+    assert warning["entry_description"] == "Fatura cartão"
+    assert warning["card_purchases"] == "1500.00"
+    assert warnings(client, auth_headers, start_date="2027-01-01") == []
+
+    response = client.post(f"/transactions/{paid['id']}/bill-as-transfer", headers=auth_headers)
+    assert response.status_code == 200, response.text
+    assert response.json() == {"marked": 2}
+    assert warnings(client, auth_headers) == []
+    for tx in (paid, credit):
+        got = client.get(f"/transactions/{tx['id']}", headers=auth_headers).json()
+        assert got["is_transfer"] is True
+        assert got["planned_entry_id"] is None
+    entries = client.get("/planning/entries", params={"month": "2026-12"}, headers=auth_headers)
+    assert planned["id"] not in [e["id"] for e in entries.json()]
+    after = summary(client, auth_headers, "2026-12")["expenses_total"]
+    assert float(before) - float(after) == 1500  # a fatura não conta mais por cima das compras
+
+    again = client.post(f"/transactions/{paid['id']}/bill-as-transfer", headers=auth_headers)
+    assert again.status_code == 409
+
+
+def test_card_credit_alone_identifies_the_bill(
+    client: TestClient, auth_headers: Headers, account_id: int, card_id: int
+) -> None:
+    transaction(client, auth_headers, card_id, "-1500", date="2026-12-01")
+    paid, _ = linked_payment(client, auth_headers, account_id, entry="Nubank", description="Boleto")
+    assert warnings(client, auth_headers) == []  # sem "fatura" no texto e sem o crédito
+    transaction(client, auth_headers, card_id, "1500", date="2026-12-13")
+    [warning] = warnings(client, auth_headers)
+    assert warning["transaction"]["id"] == paid["id"]
+    fixed = client.post(f"/transactions/{paid['id']}/bill-as-transfer", headers=auth_headers)
+    assert fixed.json() == {"marked": 2}
+
+
+def test_no_warning_without_card_purchases_or_for_other_bills(
+    client: TestClient, auth_headers: Headers, account_id: int, card_id: int
+) -> None:
+    linked_payment(client, auth_headers, account_id)  # sem compras no cartão: ligar é o certo
+    assert warnings(client, auth_headers) == []
+    transaction(client, auth_headers, card_id, "-300", date="2026-12-05")
+    assert len(warnings(client, auth_headers)) == 1
+    linked_payment(client, auth_headers, account_id, entry="Aluguel", description="Aluguel")
+    assert len(warnings(client, auth_headers)) == 1  # o aluguel não é fatura
+
+
+def test_paying_from_the_card_itself_is_not_a_bill(
+    client: TestClient, auth_headers: Headers, card_id: int
+) -> None:
+    transaction(client, auth_headers, card_id, "-300", date="2026-12-05")
+    linked_payment(client, auth_headers, card_id, entry="Fatura cartão")
+    assert warnings(client, auth_headers) == []
+
+
+def test_bill_fix_needs_a_linked_payment_and_an_editor(
+    client: TestClient,
+    auth_headers: Headers,
+    other_headers: Headers,
+    account_id: int,
+) -> None:
+    loose = transaction(client, auth_headers, account_id, "-50")
+    response = client.post(f"/transactions/{loose['id']}/bill-as-transfer", headers=auth_headers)
+    assert response.status_code == 409
+    paid, _ = linked_payment(client, auth_headers, account_id)
+    foreign = client.post(f"/transactions/{paid['id']}/bill-as-transfer", headers=other_headers)
+    assert foreign.status_code == 404
+
+
+def test_match_suggestion_flags_the_card_bill(
+    client: TestClient, auth_headers: Headers, account_id: int, card_id: int
+) -> None:
+    transaction(client, auth_headers, card_id, "-900", date="2026-12-03")
+    create(client, auth_headers, description="Fatura cartão", expected_amount="900")
+    create(client, auth_headers, description="Aluguel", expected_amount="2000")
+    transaction(client, auth_headers, account_id, "-900", description="Pagamento fatura")
+    transaction(client, auth_headers, account_id, "-2000", description="Aluguel dezembro")
+    response = client.get("/planning/matches", params={"month": "2026-12"}, headers=auth_headers)
+    flags = {m["entry_description"]: m["card_bill"] for m in response.json()}
+    assert flags == {"Fatura cartão": True, "Aluguel": False}
